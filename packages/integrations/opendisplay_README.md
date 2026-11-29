@@ -9,6 +9,7 @@
 The display shows:
 
 - The local House of Tsang brand logo, today's date, and a small `LAST UPDATED` timestamp at the lower right.
+- The display's own battery level and icon at the lower left; unavailable readings are shown as unknown.
 - Current weather with condition-aware icon colouring, wind speed, and today's high/low temperatures, plus a four-day forecast strip with larger condition icons, abbreviated dates, high/low values, and wind speed, from `weather.home`.
 - The currently playing Spotify track and artist beneath the forecast, when `media_player.spotify_danny` is playing.
 - Compact, colour-coded front-door, house-alarm, exterior-opening, people-home, and heating status icons with concise labels.
@@ -34,6 +35,7 @@ The display refreshes when Home Assistant starts, every 30 minutes, or when the 
 | `media/house-of-tsang-logo.png` | Transparent local logo rendered beside the title. |
 | `weather.home` | Current weather condition, unit, and daily high/low forecasts. |
 | `sensor.gw2000a_outdoor_temperature` | Top-right current outdoor temperature and unit. |
+| `sensor.stairs_odb09b18_battery` | This display's battery percentage. |
 | `media_player.spotify_danny` | Current Spotify track and artist, shown only while music is playing. |
 | `calendar.family` | Family event shown in the first agenda row. |
 | `calendar.tsang_children` | Children's event shown in the second agenda row. |
@@ -43,6 +45,10 @@ The display refreshes when Home Assistant starts, every 30 minutes, or when the 
 | Growatt SPH energy/power sensors, `sensor.house_grid_import_power`, and grid import/export helpers | Daily solar generation, household use, grid export, battery state of charge, live flow directions, 24-hour power charts, and local statistics sensors for their peak-power labels. |
 | Growatt SPH battery state-of-charge sensor | Battery charge gauge. |
 | `sensor.battery_charge_remaining_hours` | Estimated runtime beneath the battery state-of-charge gauge. |
+
+### Adding another display
+
+Create a separate automation for the new device, with its own triggers, `opendisplay.drawcustom` target, rotation, and layout sized for its resolution. Call `script.opendisplay_common_data` directly with `battery_entity`, `weather_entity`, and `temperature_entity`, and capture its response with `response_variable`. The response provides `battery`, `weather_condition`, `temperature`, `temperature_unit`, and `updated`; place those values in the new display's payload as appropriate. Add optional sections independently for that display. The shared script runs in parallel so multiple display automations can obtain data at the same time.
 
 ## Troubleshooting
 
