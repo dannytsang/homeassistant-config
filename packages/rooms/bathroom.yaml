@@ -72,6 +72,9 @@ automation:
               - condition: state
                 entity_id: binary_sensor.bathroom_door_contact
                 state: "off"
+              - condition: state
+                entity_id: light.bathroom_lights
+                state: "on"
             sequence:
               - action: script.send_to_home_log
                 data:
@@ -86,6 +89,9 @@ automation:
                     after: "00:00:00"
                   - condition: time
                     before: "06:00:00"
+                  - condition: state
+                    entity_id: light.bathroom_lights
+                    state: "on"
                 sequence:
                   - parallel:
                       - action: script.send_to_home_log
@@ -101,17 +107,22 @@ automation:
                         data:
                           duration: 00:03:00
             default:
-              - parallel:
-                  - action: script.send_to_home_log
-                    data:
-                      message: "🚷 No motion detected. Starting ⏳ timer."
-                      title: "🛁 Bathroom"
-                      log_level: "Debug"
-                  - action: timer.start
-                    target:
-                      entity_id: timer.bathroom_light_off
-                    data:
-                      duration: 00:06:00
+              if:
+                - condition: state
+                  entity_id: light.bathroom_lights
+                  state: "on"
+              then:
+                - parallel:
+                    - action: script.send_to_home_log
+                      data:
+                        message: "🚷 No motion detected. Starting ⏳ timer."
+                        title: "🛁 Bathroom"
+                        log_level: "Debug"
+                    - action: timer.start
+                      target:
+                        entity_id: timer.bathroom_light_off
+                      data:
+                        duration: 00:06:00
     mode: single
   # region Lights
   - id: "1754254675071"
