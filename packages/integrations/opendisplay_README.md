@@ -9,7 +9,7 @@
 The display shows:
 
 - The local House of Tsang brand logo, today's date, and a small `LAST UPDATED` timestamp at the lower right.
-- The display's own battery icon and percentage beside the last-updated timestamp; unavailable readings are shown as unknown.
+- The display's own battery icon and percentage to the right of the last-updated timestamp: red at 20% or less, blue at 21–50%, green above 50%, and grey when unavailable.
 - Current weather with condition-aware icon colouring, wind speed, and today's high/low temperatures, plus a four-day forecast strip with larger condition icons, abbreviated dates, high/low values, and wind speed, from `weather.home`.
 - The currently playing Spotify track and artist beneath the forecast, when `media_player.spotify_danny` is playing.
 - Compact, colour-coded front-door, house-alarm, exterior-opening, people-home, and heating status icons with concise labels.

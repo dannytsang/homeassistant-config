@@ -877,7 +877,7 @@ automation:
               color: black
             - type: text
               value: "LAST UPDATED · {{ display_common.updated }}"
-              x: "95%"
+              x: "85%"
               y: "96%"
               size: 16
               anchor: rt
@@ -887,13 +887,19 @@ automation:
                 {% if display_common.battery == 'unknown' %}mdi:battery-unknown
                 {% else %}{% set level = [0, [display_common.battery | int, 100] | min] | max %}
                 {{ 'mdi:battery' if level >= 95 else 'mdi:battery-outline' if level < 10 else 'mdi:battery-' ~ ((level // 10) * 10) }}{% endif %}
-              x: "66%"
+              x: "88%"
               y: "95.6%"
               size: 20
-              color: black
+              color: "{{ 'gray' if display_common.battery == 'unknown' else 'red' if display_common.battery | int <= 20 else 'blue' if display_common.battery | int <= 50 else 'green' }}"
             - type: text
-              value: "{{ display_common.battery }}{{ '%' if display_common.battery != 'unknown' else '' }}  |"
-              x: "68%"
+              value: "{{ display_common.battery }}{{ '%' if display_common.battery != 'unknown' else '' }}"
+              x: "90%"
+              y: "96%"
+              size: 16
+              color: "{{ 'gray' if display_common.battery == 'unknown' else 'red' if display_common.battery | int <= 20 else 'blue' if display_common.battery | int <= 50 else 'green' }}"
+            - type: text
+              value: "|"
+              x: "86%"
               y: "96%"
               size: 16
               color: black
