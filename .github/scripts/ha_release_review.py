@@ -161,16 +161,16 @@ def release(api, requested):
 def paths(tag, day):
     year, month, _ = tag.split('.')
     month2 = month.zfill(2)
-    return (f'source/_posts/{year}-{month2}-{day:02}-release-{year}{month2}.markdown',
+    return (f'source/_posts/{year}-{month2}-{day:02}-release-{year}{month}.markdown',
             f'source/changelogs/core-{year}.{month}.markdown')
 
 
-def sections(text: str, source: str):
+def sections(text: str, source: str, first_line=1):
     """Keep all nonempty text with deterministic source line ranges, bounded by bytes."""
     lines = text.rstrip('\n').split('\n')
     block = []
-    start, size = 1, 0
-    for number, line in enumerate(lines, 1):
+    start, size = first_line, 0
+    for number, line in enumerate(lines, first_line):
         line = line.rstrip('\r')
         length = len(line.encode('utf-8')) + 1
         require(length <= 16_384 and number <= MAX_LINE, 'Official source exceeded its line budget')
@@ -181,7 +181,72 @@ def sections(text: str, source: str):
         block.append(line)
         size += length
     if block:
-        yield source, start, len(lines), '\n'.join(block)
+        yield source, start, first_line + len(lines) - 1, '\n'.join(block)
+
+
+CHANGE_ENTRY = r'(?m)^[-*] [^\[\s][^\n]*\[(?:frontend)?#\d+\]'
+VERSION_HEADING = rf'(?mi)^#{{2,6}}[ \t]+(?:Home Assistant |Core |Release |Version )?{TAG}(?![\d.])'
+BREAKING_HEADING = r'(?i)## (?:Backward-incompatible|Breaking) changes[ \t]*'
+NO_BREAKING = r'(?i)(?:There (?:are|were) no|No) (?:backward-incompatible|breaking) changes(?: in this release)?\.?[ \t]*🎉?'
+DETAILS = r'(?m)^\{% details [^\n]+ %\}[ \t]*\n(.*?)^\{% enddetails %\}[ \t]*$'
+
+
+def documented_breaking_changes(text):
+    if re.fullmatch(NO_BREAKING, text.strip()):
+        return True
+    entries = re.findall(DETAILS, text, re.DOTALL)
+    if not entries or len(entries) != text.count('{% details ') or len(entries) != text.count('{% enddetails %}'):
+        return False
+    # A named panel, reference link or templated preamble is not itself a change description.
+    return all(any(re.match(r'^\s*[-*]?\s*\w', line) and len(line.split()) >= 2
+                   and not re.match(r'(?i)^\s*[-*]?\s*(?:TODO|TBD|placeholder)\b', line)
+                   for line in entry.splitlines()) for entry in entries)
+
+
+def monthly_sections(notes, changelog, month):
+    """Recognise the website's base release sections; keep original source coordinates."""
+    notes_error = 'Official monthly release notes are incomplete'
+    changes_error = 'Official monthly changelog is incomplete'
+    frontmatter = r'(?ms)\A---\n(?:(?!^---[ \t]*$).)*?^---[ \t]*\n'
+    require(re.match(frontmatter, notes) and f'/changelogs/core-{month}' in notes, notes_error)
+    require(re.match(frontmatter, changelog) and f'title: Full changelog for Home Assistant {month}\n' in changelog,
+            changes_error)
+
+    headings = list(re.finditer(r'(?m)^## [^\n]+$', notes))
+    breaking = []
+    notes_chunks = list(sections(notes[:headings[0].start()], 'notes')) if headings else []
+    for i, heading in enumerate(headings):
+        if re.fullmatch(r'(?i)## Patch releases[ \t]*', heading[0]) or re.match(VERSION_HEADING, heading[0]):
+            continue
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(notes)
+        block = notes[heading.start():end]
+        if nested_patch := re.search(VERSION_HEADING, block):
+            block = block[:nested_patch.start()]
+        if re.fullmatch(BREAKING_HEADING, heading[0]):
+            breaking.append(block.split('\n', 1)[-1])
+        notes_chunks.extend(sections(block, 'notes', notes.count('\n', 0, heading.start()) + 1))
+    require(len(breaking) == 1 and documented_breaking_changes(breaking[0]), notes_error)
+
+    # The site has used both flat and grouped base changelogs. In both formats,
+    # patch appendices are separate version headings, not evidence for the .0 tag.
+    all_changes = re.search(r'(?m)^## All changes[ \t]*\n', changelog)
+    if not all_changes:
+        raise Closed(changes_error)
+    base_log = changelog[all_changes.end():]
+    end = re.search(r'(?m)^#{1,2}[ \t]', base_log)
+    version = re.search(VERSION_HEADING, base_log)
+    base_log = base_log[:min((m.start() for m in (end, version) if m), default=len(base_log))]
+    components = re.split(r'(?m)^### (Backend|Frontend)[ \t]*$', base_log)
+    if len(components) == 1:
+        first_entry = re.match(CHANGE_ENTRY, base_log.lstrip('\n'))
+        require(first_entry, changes_error)
+        offset = len(base_log) - len(base_log.lstrip('\n'))
+    else:
+        require(len(components) == 5 and components[1::2] == ['Backend', 'Frontend']
+                and all(re.search(CHANGE_ENTRY, body) for body in components[2::2]), changes_error)
+        offset = len(components[0])
+    first_line = changelog.count('\n', 0, all_changes.end() + offset) + 1
+    return notes_chunks + list(sections(base_log[offset:], 'changes', first_line))
 
 
 def evidence(api, raw, exact):
@@ -191,7 +256,7 @@ def evidence(api, raw, exact):
     base = exact if monthly == tag else release(api, monthly)
     body = base.get('body')
     month2 = month.zfill(2)
-    pattern = rf'https://www\.home-assistant\.io/blog/{year}/{month2}/([0-9]{{2}})/release-{year}{month2}/'
+    pattern = rf'https://www\.home-assistant\.io/blog/{year}/{month2}/([0-9]{{2}})/release-{year}{month}/'
     days = set(re.findall(pattern, body)) if isinstance(body, str) else set()
     require(len(days) == 1 and 1 <= int(next(iter(days))) <= 31, 'Official monthly release post link is missing')
     day = int(next(iter(days)))
@@ -200,16 +265,13 @@ def evidence(api, raw, exact):
     require(matches(SHA, site), 'Official website source revision was not verified')
     post, changes = paths(tag, day)
     notes, changelog = raw(f'{SITE}/{site}/{post}'), raw(f'{SITE}/{site}/{changes}')
-    require(notes.startswith('---\n') and re.search(r'(?mi)^## (?:backward-incompatible|breaking) changes\s*$', notes)
-            and f'/changelogs/core-{year}.{month}' in notes, 'Official monthly release notes are incomplete')
-    require(changelog.startswith('---\n') and f'Full changelog for Home Assistant {year}.{month}' in changelog
-            and re.search(r'(?m)^## All changes\s*$', changelog), 'Official monthly changelog is incomplete')
-    chunks = list(sections(notes, 'notes')) + list(sections(changelog, 'changes'))
+    chunks = monthly_sections(notes, changelog, f'{year}.{month}')
     if patch != '0':
         patch_text = exact.get('body')
         require(isinstance(patch_text, str) and len(patch_text.encode('utf-8')) <= 250_000
-                and re.search(r'(?m)^[-*] \S.+\[#\d+\]', patch_text), 'Official exact patch notes are incomplete')
-        chunks.extend(sections(patch_text, 'patch'))
+                and re.search(CHANGE_ENTRY, patch_text), 'Official exact patch notes are incomplete')
+        # Monthly files are validated for context and linked, but must never support a patch finding.
+        chunks = list(sections(patch_text, 'patch'))
     require(0 < len(chunks) <= MAX_SECTIONS, 'Official source exceeded its section budget')
     return site, day, chunks
 
@@ -275,9 +337,14 @@ def duplicate(api, tag):
         rows = api(f'/repos/{REPO}/issues?state=all&per_page=100&page={page}')
         require(isinstance(rows, list) and len(rows) <= 100, 'Issue inventory was not readable')
         for row in rows:
-            if (isinstance(row, dict) and 'pull_request' not in row and isinstance(row.get('user'), dict)
-                    and row['user'].get('id') == BOT and isinstance(row.get('body'), str)
-                    and marker(tag) in row['body'].splitlines() and integer(row.get('number'))):
+            if (not isinstance(row, dict) or 'pull_request' in row or not isinstance(row.get('body'), str)
+                    or marker(tag) not in row['body'].splitlines()):
+                continue
+            user = row.get('user')
+            author = user.get('id') if isinstance(user, dict) else None
+            require(integer(author), 'Cannot verify author of a matching issue marker; check GitHub before retrying')
+            if author == BOT:
+                require(integer(row.get('number')), 'Cannot verify identity of a matching issue marker; check GitHub before retrying')
                 return row['number']
         if len(rows) < 100:
             return None
@@ -381,7 +448,9 @@ def render(packet, sha, config):
                   'These are automated evidence matches, not confirmed impacts or upgrade approval. '
                   'Read the complete official notes, including backward-incompatible changes.'])
     if patch:
-        lines.append(f'This is a patch review: monthly changes are context; see the [exact patch notes]({release_link}).')
+        lines.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
+    else:
+        lines.append('Findings use the initial monthly release sections, not later patch sections.')
     lines.append('')
     findings = packet['findings']
     require(isinstance(findings, list) and len(findings) <= MAX_FINDINGS, 'Publication findings were invalid')
@@ -389,7 +458,7 @@ def render(packet, sha, config):
     for row in findings:
         require(isinstance(row, list) and len(row) == 5, 'Publication finding was malformed')
         name, doc, start, end, category = row
-        require(name in config and isinstance(doc, str) and doc in urls and (doc != 'patch' or patch)
+        require(name in config and isinstance(doc, str) and doc in urls and (doc == 'patch') == patch
                 and integer(start, MAX_LINE) and integer(end, MAX_LINE) and start <= end
                 and isinstance(category, str) and category in CATEGORIES, 'Publication finding was invalid')
         ident = name, doc, start, end

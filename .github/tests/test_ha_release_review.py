@@ -23,9 +23,13 @@ class ReleaseReviewTest(unittest.TestCase):
         self.month = {'tag_name': self.tag, 'draft': False, 'prerelease': False,
                       'published_at': '2026-12-02T18:57:16Z', 'body':
                       'Notes [here](https://www.home-assistant.io/blog/2026/12/02/release-202612/).'}
-        self.notes = ('---\ntitle: 2026.12\n---\n## Backward-incompatible changes\nCheck MQTT.\n'
+        self.notes = ('---\ntitle: 2026.12\n---\n## Backward-incompatible changes\n'
+                      '{% details "MQTT" %}\nCheck MQTT.\n{% enddetails %}\n'
                       '## All changes\n[Full changelog](/changelogs/core-2026.12)\n')
-        self.changelog = '---\ntitle: Full changelog for Home Assistant 2026.12\n---\n## All changes\n- MQTT change\n'
+        self.changelog = ('---\ntitle: Full changelog for Home Assistant 2026.12\n---\n## All changes\n'
+                          '- [Backend](#backend)\n- [Frontend](#frontend)\n'
+                          '### Backend\n- Change MQTT settings ([@maintainer] - [#123456])\n'
+                          '### Frontend\n- Refresh dashboard controls ([@maintainer] - [frontend#12345])\n')
         self.config = ['mqtt', 'openid']
 
     def response(self, findings='{"findings":[["mqtt",2,"breaking"]]}', reason='STOP'):
@@ -64,7 +68,7 @@ class ReleaseReviewTest(unittest.TestCase):
         title, body = self.review.render(packet, self.sha, self.config)
         self.assertEqual(title, 'Home Assistant Core 2026.12.0 release review')
         self.assertIn('mqtt', body)
-        self.assertIn('#L4-L5', body)
+        self.assertIn('#L4-L7', body)
         self.assertIn('HACS', body)
         self.assertNotIn('INJECT', body)
         self.assertNotIn('@someone', json.dumps(packet))
@@ -74,11 +78,63 @@ class ReleaseReviewTest(unittest.TestCase):
         tag = '2026.12.1'
         exact = {**self.month, 'tag_name': tag, 'body': '- Repair MQTT regression ([#123456]).'}
         gh = Mock(side_effect=lambda p: exact if p.endswith('/tags/' + tag) else self.github(p))
-        model = Mock(return_value=self.response('{"findings":[["mqtt",5,"notable"]]}'))
+        model = Mock(return_value=self.response('{"findings":[["mqtt",1,"notable"]]}'))
         packet = self.review.analyse(gh, Mock(side_effect=[self.notes, self.changelog]), model,
                                      self.sha, tag, self.config)
         self.assertIn('Repair MQTT regression', json.dumps(model.call_args.args))
         self.assertIn('Exact patch notes', self.review.render(packet, self.sha, self.config)[1])
+        evidence = json.loads(model.call_args.args[0]['contents'][0]['parts'][0]['text'])['evidence']
+        self.assertEqual({label for _, label, _ in evidence}, {'Exact patch notes'})
+        tampered = {**packet, 'findings': [['mqtt', 'notes', 4, 7, 'breaking']]}
+        with self.assertRaises(self.review.Closed):
+            self.review.render(tampered, self.sha, self.config)
+
+    def test_historical_monthly_prompt_excludes_later_notes_and_changelog_sections(self):
+        notes = self.notes.replace('## Backward-', '## Patch releases\n'
+                                   '### 2026.12.3 - December 21\n- LATER_POST MQTT ([#900003]).\n'
+                                   '## Backward-')
+        notes += '## 2026.12.4 - December 28\n- LATER_HEADING MQTT ([#900004]).\n'
+        log = self.changelog + '## 2026.12.3 - December 21\n### Backend\n- LATER_LOG MQTT ([#900003]).\n'
+        model = Mock(return_value=self.response())
+        packet = self.review.analyse(self.github, Mock(side_effect=[notes, log]), model,
+                                     self.sha, self.tag, self.config)
+        sent = json.dumps(model.call_args.args)
+        self.assertNotIn('LATER_', sent)
+        self.assertIn('Change MQTT settings', sent)
+        start = notes.splitlines().index('## Backward-incompatible changes') + 1
+        self.assertEqual(packet['findings'], [['mqtt', 'notes', start, start + 3, 'breaking']])
+
+    def test_historical_format_uses_unpadded_slug_and_flat_base_changelog_only(self):
+        tag = '2026.9.0'
+        exact = {**self.month, 'tag_name': tag, 'published_at': '2026-09-02T18:57:16Z',
+                 'body': 'https://www.home-assistant.io/blog/2026/09/02/release-20269/'}
+        gh = Mock(side_effect=lambda p: exact if p.endswith('/tags/' + tag) else self.github(p))
+        notes = self.notes.replace('2026.12', '2026.9')
+        log = ('---\ntitle: Full changelog for Home Assistant 2026.9\n---\n## All changes\n\n'
+               '- Update MQTT discovery ([@maintainer] - [#100004])\n'
+               '## Release 2026.9.1 - September 5\n- LATER MQTT fix ([@maintainer] - [#100005])\n')
+        raw = Mock(side_effect=[notes, log])
+        model = Mock(return_value=self.response())
+        packet = self.review.analyse(gh, raw, model, self.sha, tag, self.config)
+        self.assertTrue(raw.call_args_list[0].args[0].endswith('/2026-09-02-release-20269.markdown'))
+        sent = json.dumps(model.call_args.args)
+        self.assertIn('Update MQTT discovery', sent)
+        self.assertNotIn('LATER', sent)
+        self.assertEqual(packet['version'], tag)
+
+    def test_exact_earlier_patch_cannot_cite_base_or_later_patch_evidence(self):
+        tag = '2026.12.1'
+        exact = {**self.month, 'tag_name': tag, 'body': '- Repair MQTT regression ([@maintainer] - [#123457]).'}
+        gh = Mock(side_effect=lambda p: exact if p.endswith('/tags/' + tag) else self.github(p))
+        later = '## 2026.12.3 - December 21\n- LATER MQTT removal ([@maintainer] - [#123458]).\n'
+        model = Mock(return_value=self.response())  # Citation to section 2, which must not exist.
+        with self.assertRaisesRegex(self.review.Closed, 'allowlist'):
+            self.review.analyse(gh, Mock(side_effect=[self.notes + later, self.changelog + later]),
+                                model, self.sha, tag, self.config)
+        sent = json.dumps(model.call_args.args)
+        self.assertIn('Repair MQTT regression', sent)
+        self.assertNotIn('LATER', sent)
+        self.assertNotIn('Change MQTT settings', sent)
 
     def test_bad_or_incomplete_source_never_calls_model(self):
         for notes, changelog in [('pointer only', self.changelog), (self.notes, 'placeholder'),
@@ -88,6 +144,38 @@ class ReleaseReviewTest(unittest.TestCase):
                 self.review.analyse(self.github, Mock(side_effect=[notes, changelog]), model,
                                     self.sha, '', self.config)
             model.assert_not_called()
+
+    def test_heading_only_or_placeholder_sources_stop_analysis_cli_before_model(self):
+        cases = [
+            (self.notes.replace('{% details "MQTT" %}\nCheck MQTT.\n{% enddetails %}\n', ''), self.changelog),
+            (self.notes.replace('Check MQTT.', 'TODO: Add details.'), self.changelog),
+            (self.notes.replace('{% enddetails %}\n', ''), self.changelog),
+            (self.notes, self.changelog.split('### Backend')[0]),
+            (self.notes, self.changelog.replace('- Change MQTT settings ([@maintainer] - [#123456])', '- TBD')),
+            (self.notes, self.changelog.split('### Frontend')[0]),
+        ]
+        env = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main',
+               'GITHUB_SHA': self.sha, 'GH_TOKEN': 'reader'}
+        for i, (notes, log) in enumerate(cases):
+            with (self.subTest(i=i), tempfile.TemporaryDirectory() as tmp,
+                  patch.dict(os.environ, {**env, 'GITHUB_OUTPUT': str(Path(tmp) / 'packet')}, clear=True),
+                  patch.object(self.review, 'inventory', return_value=self.config),
+                  patch.object(self.review, 'github', return_value=self.github),
+                  patch.object(self.review, 'raw_text', side_effect=[notes, log]),
+                  patch.object(self.review, 'gemini', return_value=Mock(return_value=self.response('{"findings":[]}'))) as model,
+                  patch.object(sys, 'argv', ['review', 'analyse']),
+                  patch.object(sys, 'stdout', io.StringIO()), patch.object(sys, 'stderr', io.StringIO())):
+                self.assertEqual(self.review.main(), 1)
+                model.assert_not_called()
+                self.assertFalse((Path(tmp) / 'packet').exists())
+
+    def test_explicit_no_breaking_changes_with_substantive_changelog_is_valid(self):
+        notes = self.notes.replace('{% details "MQTT" %}\nCheck MQTT.\n{% enddetails %}',
+                                   'There are no backward-incompatible changes in this release.')
+        packet = self.review.analyse(self.github, Mock(side_effect=[notes, self.changelog]),
+                                     Mock(return_value=self.response('{"findings":[]}')),
+                                     self.sha, '', self.config)
+        self.assertEqual(packet['findings'], [])
 
     def test_no_unvalidated_model_content_crosses_to_writer(self):
         for response in [self.response(reason='MAX_TOKENS'), self.response('{"findings":[],"text":"@all"}'),
@@ -124,6 +212,29 @@ class ReleaseReviewTest(unittest.TestCase):
                                      Mock(return_value=self.response()), self.sha, '', self.config)
         self.assertEqual(self.review.publish(gh, packet, self.sha, self.config), 12)
         self.assertTrue(all(not call.kwargs for call in gh.call_args_list))
+
+    def test_marker_with_unknown_author_or_issue_identity_aborts_writer(self):
+        exact_marker = {'number': 12, 'state': 'closed', 'body': self.review.marker(self.tag)}
+        packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
+                                     Mock(return_value=self.response()), self.sha, '', self.config)
+        for row in [exact_marker, {**exact_marker, 'user': None}, {**exact_marker, 'user': {'id': '1'}},
+                    {**exact_marker, 'user': {'id': 0}},
+                    {**exact_marker, 'user': {'id': self.review.BOT}, 'number': None}]:
+            with self.subTest(row=row):
+                api = Mock(return_value=[row])
+                with self.assertRaisesRegex(self.review.Closed, 'matching issue marker'):
+                    self.review.publish(api, packet, self.sha, self.config)
+                api.assert_called_once_with(f'/repos/{self.review.REPO}/issues?state=all&per_page=100&page=1')
+
+    def test_affirmatively_non_bot_marker_does_not_block_publishing(self):
+        packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
+                                     Mock(return_value=self.response()), self.sha, '', self.config)
+        title, body = self.review.render(packet, self.sha, self.config)
+        impostor = {'number': 12, 'state': 'closed', 'body': self.review.marker(self.tag), 'user': {'id': 42}}
+        api = Mock(side_effect=[[impostor], {'number': 13},
+                               {'number': 13, 'title': title, 'body': body, 'user': {'id': self.review.BOT}}])
+        self.assertEqual(self.review.publish(api, packet, self.sha, self.config), 13)
+        self.assertIn('payload', api.call_args_list[1].kwargs)
 
     def test_model_cannot_cite_a_section_that_does_not_name_the_integration(self):
         with self.assertRaisesRegex(self.review.Closed, 'does not name'):
