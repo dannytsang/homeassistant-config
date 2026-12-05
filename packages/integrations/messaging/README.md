@@ -120,7 +120,7 @@ Mobile delivery targets used by the YAML:
 | Person | Mobile Delivery In YAML |
 |--------|-------------------------|
 | `person.danny` | `notify.mobile_app_top_dog` |
-| `person.terina` | `notify.mobile_app_top_dog` and `notify.mobile_app_oneplus_10` for plain direct notifications; `notify.mobile_app_oneplus_10` in attachment/action scripts |
+| `person.terina` | `notify.mobile_app_top_dog` and `notify.mobile_app_terina_pixel_11_pro` for plain direct notifications; `notify.mobile_app_terina_pixel_11_pro` in attachment/action scripts |
 | `person.leo` | `notify.mobile_app_ipad_air_4th_generation_6730` |
 | `person.ashlee` | `notify.send_message` with target `notify.ashlee_s_ipad` in mobile platform scripts; `notify.mobile_app_ipad_2` in the wrapper actionable scripts in `notifications.yaml` |
 | No person match | Defaults usually send to Danny, Terina, and Leo mobile devices. |
@@ -315,7 +315,7 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 | `telegram_bot.send_message` | `telegram.yaml` | Telegram bot text replies and direct notifications. |
 | `telegram_bot.send_photo` | `telegram.yaml` | Telegram local attachment/photo delivery. |
 | `notify.mobile_app_top_dog` | `home_assistant_mobile.yaml`, `notifications.yaml` | Danny mobile app and some Terina/default sends. |
-| `notify.mobile_app_oneplus_10` | `home_assistant_mobile.yaml`, `notifications.yaml` | Terina mobile app. |
+| `notify.mobile_app_terina_pixel_11_pro` | `home_assistant_mobile.yaml`, `notifications.yaml` | Terina mobile app. |
 | `notify.mobile_app_ipad_air_4th_generation_6730` | `home_assistant_mobile.yaml`, `notifications.yaml` | Leo mobile app. |
 | `notify.ashlee_s_ipad` | `home_assistant_mobile.yaml` | Ashlee mobile app via `notify.send_message`. |
 | `notify.mobile_app_ipad_2` | `notifications.yaml` | Ashlee actionable notifications in wrapper scripts. |
