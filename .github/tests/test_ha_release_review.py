@@ -1,4 +1,5 @@
 """Offline regression tests; no network or credentials are used."""
+import http.client
 import importlib
 import io
 import json
@@ -12,6 +13,18 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+
+
+def http_response(headers, body, status=b'200 OK'):
+    socket = Mock()
+    socket.makefile.return_value = io.BytesIO(b'HTTP/1.1 ' + status + b'\r\n' + headers + b'\r\n\r\n' + body)
+    response = http.client.HTTPResponse(socket)
+    response.begin()
+    return response
+
+
+def fixed_length(body, extra=0):
+    return http_response(f'Content-Length: {len(body) + extra}'.encode(), body)
 
 
 class ReleaseReviewTest(unittest.TestCase):
@@ -168,6 +181,74 @@ class ReleaseReviewTest(unittest.TestCase):
                 self.assertEqual(self.review.main(), 1)
                 model.assert_not_called()
                 self.assertFalse((Path(tmp) / 'packet').exists())
+
+    def test_analysis_cli_rejects_early_eof_after_parseable_changelog(self):
+        log = ('---\ntitle: Full changelog for Home Assistant 2026.12\n---\n## All changes\n'
+               '- Revise MQTT café settings ([#123456])\n').encode()
+        model = Mock(return_value=self.response())
+        with tempfile.TemporaryDirectory() as tmp:
+            for extra, expected in [(200, 1), (0, 0)]:
+                output = Path(tmp) / f'packet-{extra}'
+                env = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main',
+                       'GITHUB_SHA': self.sha, 'GH_TOKEN': 'reader', 'GITHUB_OUTPUT': str(output)}
+                model.reset_mock()
+                stderr = io.StringIO()
+                with (self.subTest(extra=extra), patch.dict(os.environ, env, clear=True),
+                      patch.object(self.review, 'inventory', return_value=self.config),
+                      patch.object(self.review, 'github', return_value=self.github),
+                      patch.object(self.review.OPENER, 'open', side_effect=[
+                          fixed_length(self.notes.encode()), fixed_length(log, extra)]),
+                      patch.object(self.review, 'gemini', return_value=model),
+                      patch.object(sys, 'argv', ['review', 'analyse']),
+                      patch.object(sys, 'stdout', io.StringIO()), patch.object(sys, 'stderr', stderr)):
+                    self.assertEqual(self.review.main(), expected)
+                    if extra:
+                        self.assertFalse(output.exists())
+                        model.assert_not_called()
+                        self.assertIn('Official notes: incomplete response', stderr.getvalue())
+                        self.assertNotIn('café', stderr.getvalue())
+                    else:
+                        self.assertTrue(output.read_text().startswith('packet='))
+                        model.assert_called_once()
+
+    def test_writer_refuses_incomplete_issue_inventory_before_post(self):
+        packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
+                                     Mock(return_value=self.response()), self.sha, '', self.config)
+        with patch.object(self.review.OPENER, 'open', side_effect=[fixed_length(b'[]', 15)]) as opener:
+            with self.assertRaisesRegex(self.review.Closed, 'GitHub: incomplete response'):
+                self.review.publish(self.review.github('writer'), packet, self.sha, self.config)
+            opener.assert_called_once()
+            self.assertEqual(opener.call_args.args[0].get_method(), 'GET')
+
+    def test_wire_rejects_ambiguous_or_unverifiable_framing(self):
+        cases = [(b'Content-Type: application/json', b'200 OK'),
+                 (b'Content-Length: 2\r\nContent-Length: 2', b'200 OK'),
+                 (b'Content-Length: +2', b'200 OK'),
+                 (b'Content-Length: 2\r\nTransfer-Encoding: chunked', b'200 OK'),
+                 (b'Content-Length: 2', b'206 Partial Content')]
+        for headers, status in cases:
+            with (self.subTest(headers=headers, status=status),
+                  patch.object(self.review.OPENER, 'open', return_value=http_response(headers, b'[]', status)),
+                  self.assertRaises(self.review.Closed)):
+                self.review.github()('/synthetic')
+
+    def test_wire_requires_complete_chunked_data_and_terminal_trailers(self):
+        complete = b'2;trace=ok\r\n[]\r\n0\r\nX-Trace: ok\r\n\r\n'
+        headers = b'Transfer-Encoding: chunked'
+        for body in (complete, complete[:-2], b'2\r\n[]\r\n', b'3\r\n[]', b'2\r\n[]XX0\r\n\r\n'):
+            with (self.subTest(body=body),
+                  patch.object(self.review.OPENER, 'open', return_value=http_response(headers, body))):
+                if body == complete:
+                    self.assertEqual(self.review.github()('/synthetic'), [])
+                else:
+                    with self.assertRaises(self.review.Closed):
+                        self.review.github()('/synthetic')
+
+    def test_wire_enforces_cap_for_both_framing_modes(self):
+        for response in (fixed_length(b'abc'), http_response(b'Transfer-Encoding: chunked', b'3\r\nabc\r\n0\r\n\r\n')):
+            with (patch.object(self.review.OPENER, 'open', return_value=response),
+                  self.assertRaisesRegex(self.review.Closed, 'response exceeded its limit')):
+                self.review.wire('https://example.invalid', 'Synthetic', limit=2, as_json=False)
 
     def test_explicit_no_breaking_changes_with_substantive_changelog_is_valid(self):
         notes = self.notes.replace('{% details "MQTT" %}\nCheck MQTT.\n{% enddetails %}',

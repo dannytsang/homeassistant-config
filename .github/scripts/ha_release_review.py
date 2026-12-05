@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import http.client
 import json
 import os
 from pathlib import Path
@@ -102,6 +103,56 @@ def strict_json(text, name):
         raise Closed(f'{name}: invalid JSON') from None
 
 
+def read_response(response, name, limit):
+    """Prove HTTP framing before returning a bounded body to a parser."""
+    incomplete = f'{name}: incomplete response'
+    too_large = f'{name}: response exceeded its limit'
+    lengths = response.headers.get_all('Content-Length', [])
+    encodings = response.headers.get_all('Transfer-Encoding', [])
+    require(response.status in (200, 201) and 'Content-Range' not in response.headers,
+            f'{name}: unexpected response status or range')
+    framing = f'{name}: unsupported response framing'
+    if not encodings:
+        require(len(lengths) == 1 and matches(r'[0-9]{1,20}', lengths[0].strip()), framing)
+        length = int(lengths[0])
+        require(length <= limit, too_large)
+        # Bounded HTTPResponse.read() need not raise on a short Content-Length body.
+        content = response.read(length)
+        require(len(content) == length, incomplete)
+        return content
+
+    require(not lengths and len(encodings) == 1 and encodings[0].strip().lower() == 'chunked', framing)
+    # stdlib's chunk decoder tolerates EOF in the trailers and doesn't check data CRLF.
+    # The opener returns a fresh HTTPResponse; its buffered stream is at the body start.
+    stream = response.fp
+    if stream is None:
+        raise Closed(incomplete)
+    remaining_metadata = 131_072
+
+    def framing_line():
+        nonlocal remaining_metadata
+        line = stream.readline(8193)
+        remaining_metadata -= len(line)
+        require(remaining_metadata >= 0 and len(line) <= 8192 and line.endswith(b'\r\n'), incomplete)
+        return line[:-2]
+
+    content = bytearray()
+    while True:
+        size_line = framing_line()
+        match = re.fullmatch(rb'([0-9a-fA-F]+)(?:[ \t]*;[^\r\n]*)?', size_line)
+        if match is None:
+            raise Closed(incomplete)
+        size = int(match[1], 16)
+        if size == 0:
+            while trailer := framing_line():
+                require(re.fullmatch(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+:[^\r\n]*", trailer) is not None, incomplete)
+            return content
+        require(size <= limit - len(content), too_large)
+        chunk = stream.read(size)
+        require(len(chunk) == size and stream.read(2) == b'\r\n', incomplete)
+        content.extend(chunk)
+
+
 def wire(url, name, headers=None, payload=None, limit=2_500_000, as_json=True):
     """Only call with internally built URLs; never log headers, bodies or URLs."""
     data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode('utf-8')
@@ -112,14 +163,13 @@ def wire(url, name, headers=None, payload=None, limit=2_500_000, as_json=True):
     })
     try:
         with OPENER.open(request, timeout=40) as response:
-            content = response.read(limit + 1)
-        require(len(content) <= limit, f'{name}: response exceeded its limit')
+            content = read_response(response, name, limit)
         text = content.decode('utf-8', errors='strict')
     except urllib.error.HTTPError as exc:
         status = exc.code
         exc.close()
         raise Closed(f'{name}: HTTP {status}') from None
-    except (OSError, UnicodeError):
+    except (OSError, UnicodeError, http.client.HTTPException):
         raise Closed(f'{name}: transfer or UTF-8 error') from None
     return strict_json(text, name) if as_json else text
 
