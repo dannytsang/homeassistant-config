@@ -1,0 +1,232 @@
+"""Offline regression tests; no network or credentials are used."""
+import importlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.error
+from email.message import Message
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+
+
+class ReleaseReviewTest(unittest.TestCase):
+    def setUp(self):
+        self.review = importlib.import_module('ha_release_review')
+        self.sha = '1' * 40
+        self.site = '2' * 40
+        self.tag = '2026.12.0'
+        self.month = {'tag_name': self.tag, 'draft': False, 'prerelease': False,
+                      'published_at': '2026-12-02T18:57:16Z', 'body':
+                      'Notes [here](https://www.home-assistant.io/blog/2026/12/02/release-202612/).'}
+        self.notes = ('---\ntitle: 2026.12\n---\n## Backward-incompatible changes\nCheck MQTT.\n'
+                      '## All changes\n[Full changelog](/changelogs/core-2026.12)\n')
+        self.changelog = '---\ntitle: Full changelog for Home Assistant 2026.12\n---\n## All changes\n- MQTT change\n'
+        self.config = ['mqtt', 'openid']
+
+    def response(self, findings='{"findings":[["mqtt",2,"breaking"]]}', reason='STOP'):
+        return {'candidates': [{'finishReason': reason, 'content': {'parts': [{'text': findings}]}}]}
+
+    def github(self, path, **_):
+        if '/issues?' in path:
+            return []
+        if path.endswith(('/releases/latest', '/releases/tags/' + self.tag)):
+            return self.month
+        if path.endswith('/commits/current'):
+            return {'sha': self.site}
+        if '/actions/' in path:
+            return {'workflow_runs': []}
+        self.fail(path)
+
+    def test_automatic_and_manual_exact_use_correct_stable_endpoints(self):
+        for requested, suffix in [('', '/releases/latest'), (self.tag, '/releases/tags/' + self.tag)]:
+            gh = Mock(side_effect=self.github)
+            self.assertEqual(self.review.release(gh, requested), self.month)
+            self.assertTrue(gh.call_args.args[0].endswith(suffix))
+
+    def test_rejects_non_core_noncanonical_or_unreleased_tags(self):
+        for tag in ('2026.0.1', '2026.12.01', '2026.12.0b1', 'v2026.12.0', '2026.12.0\n', '--'):
+            with self.assertRaises(self.review.Closed):
+                self.review.release(Mock(), tag)
+        for field in ('draft', 'prerelease'):
+            with self.assertRaises(self.review.Closed):
+                self.review.release(Mock(return_value={**self.month, field: True}), '')
+
+    def test_analysis_uses_pinned_sources_and_never_publishes_source_or_model_prose(self):
+        raw = Mock(side_effect=[self.notes.replace('Check MQTT.', 'Check MQTT. INJECT @someone.'), self.changelog])
+        model = Mock(return_value=self.response())
+        packet = self.review.analyse(self.github, raw, model, self.sha, '', self.config)
+        self.assertTrue(all(self.site in call.args[0] for call in raw.call_args_list))
+        title, body = self.review.render(packet, self.sha, self.config)
+        self.assertEqual(title, 'Home Assistant Core 2026.12.0 release review')
+        self.assertIn('mqtt', body)
+        self.assertIn('#L4-L5', body)
+        self.assertIn('HACS', body)
+        self.assertNotIn('INJECT', body)
+        self.assertNotIn('@someone', json.dumps(packet))
+        self.assertIn('INJECT', json.dumps(model.call_args.args))
+
+    def test_patch_uses_monthly_sources_and_exact_patch_notes(self):
+        tag = '2026.12.1'
+        exact = {**self.month, 'tag_name': tag, 'body': '- Repair MQTT regression ([#123456]).'}
+        gh = Mock(side_effect=lambda p: exact if p.endswith('/tags/' + tag) else self.github(p))
+        model = Mock(return_value=self.response('{"findings":[["mqtt",5,"notable"]]}'))
+        packet = self.review.analyse(gh, Mock(side_effect=[self.notes, self.changelog]), model,
+                                     self.sha, tag, self.config)
+        self.assertIn('Repair MQTT regression', json.dumps(model.call_args.args))
+        self.assertIn('Exact patch notes', self.review.render(packet, self.sha, self.config)[1])
+
+    def test_bad_or_incomplete_source_never_calls_model(self):
+        for notes, changelog in [('pointer only', self.changelog), (self.notes, 'placeholder'),
+                                 (self.notes.replace('Backward-incompatible changes', 'Unfinished'), self.changelog)]:
+            model = Mock()
+            with self.assertRaises(self.review.Closed):
+                self.review.analyse(self.github, Mock(side_effect=[notes, changelog]), model,
+                                    self.sha, '', self.config)
+            model.assert_not_called()
+
+    def test_no_unvalidated_model_content_crosses_to_writer(self):
+        for response in [self.response(reason='MAX_TOKENS'), self.response('{"findings":[],"text":"@all"}'),
+                         self.response('{"findings":[["@user",2,"breaking"]]}'),
+                         self.response('{"findings":[["mqtt",1000,"breaking"]]}'),
+                         self.response('{"findings":[["mqtt",2,"leak"]]}'),
+                         self.response('{"findings":[["mqtt",true,"breaking"]]}'),
+                         self.response('{"findings":[],"findings":[]}'),
+                         self.response('{"findings":[["mqtt",2,"notable"],["mqtt",2,"breaking"]]}')]:
+            with self.subTest(response=response), self.assertRaises(self.review.Closed):
+                self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
+                                    Mock(return_value=response), self.sha, '', self.config)
+
+    def test_writer_rejects_tampering_before_issue_api(self):
+        packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
+                                     Mock(return_value=self.response()), self.sha, '', self.config)
+        for data in [{**packet, 'site': 'https://evil.example'}, {**packet, 'config': self.site},
+                     {**packet, 'findings': [['mqtt', 'notes', 4, 5, '@everyone']]},
+                     {**packet, 'raw': '@everyone'}]:
+            gh = Mock()
+            with self.assertRaises(self.review.Closed):
+                self.review.publish(gh, data, self.sha, self.config)
+            gh.assert_not_called()
+
+    def test_closed_issue_on_second_page_prevents_model_and_write(self):
+        issue = {'number': 12, 'state': 'closed', 'body': self.review.marker(self.tag),
+                 'user': {'id': 41898282}}
+        gh = Mock(side_effect=lambda p: ([{}] * 100 if p.endswith('&page=1') else [issue])
+                  if '/issues?' in p else self.github(p))
+        model = Mock()
+        self.assertIsNone(self.review.analyse(gh, Mock(), model, self.sha, '', self.config))
+        model.assert_not_called()
+        packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
+                                     Mock(return_value=self.response()), self.sha, '', self.config)
+        self.assertEqual(self.review.publish(gh, packet, self.sha, self.config), 12)
+        self.assertTrue(all(not call.kwargs for call in gh.call_args_list))
+
+    def test_model_cannot_cite_a_section_that_does_not_name_the_integration(self):
+        with self.assertRaisesRegex(self.review.Closed, 'does not name'):
+            self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
+                                Mock(return_value=self.response('{"findings":[["openid",2,"breaking"]]}')),
+                                self.sha, '', self.config)
+
+    def test_both_cli_modes_pass_validated_packet_without_crossing_tokens(self):
+        issue_api = Mock(side_effect=[[], {'number': 42}, {}])
+        successful_model = Mock(return_value=self.response())
+        common = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': self.sha}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.review, 'inventory', return_value=self.config):
+            output = Path(tmp) / 'outputs'
+            analysis_env = {**common, 'GH_TOKEN': 'reader', 'GEMINI_API_KEY': 'gemini-test-key',
+                            'GEMINI_FREE_TIER_CONFIRMED': 'true', 'GITHUB_OUTPUT': str(output)}
+            with (patch.dict(os.environ, analysis_env, clear=True), patch.object(sys, 'argv', ['tool', 'analyse']),
+                  patch.object(self.review, 'github', return_value=self.github) as gh,
+                  patch.object(self.review, 'raw_text', side_effect=[self.notes, self.changelog]),
+                  patch.object(self.review, 'gemini', return_value=successful_model) as model,
+                  patch.object(sys, 'stdout', io.StringIO())):
+                self.assertEqual(self.review.main(), 0)
+                gh.assert_called_once_with('reader')
+                model.assert_called_once_with('gemini-test-key', 'true')
+            output_text = output.read_text()
+            for value in ('reader', 'gemini-test-key', 'Check MQTT.'):
+                self.assertNotIn(value, output_text)
+            self.assertTrue(output_text.startswith('packet='))
+            packet = output_text.removeprefix('packet=').strip()
+            title, body = self.review.render(json.loads(packet), self.sha, self.config)
+            issue_api.side_effect = [[], {'number': 42}, {'number': 42, 'title': title, 'body': body,
+                                                         'user': {'id': 41898282}}]
+            with (patch.dict(os.environ, {**common, 'GH_TOKEN': 'writer', 'REVIEW_PACKET': packet}, clear=True),
+                  patch.object(sys, 'argv', ['tool', 'publish']),
+                  patch.object(self.review, 'github', return_value=issue_api) as gh,
+                  patch.object(self.review, 'gemini') as model, patch.object(sys, 'stdout', io.StringIO())):
+                self.assertEqual(self.review.main(), 0)
+                gh.assert_called_once_with('writer')
+                model.assert_not_called()
+
+    def test_writer_posts_once_then_reads_back_exact_issue(self):
+        packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
+                                     Mock(return_value=self.response()), self.sha, '', self.config)
+        title, body = self.review.render(packet, self.sha, self.config)
+        issue = {'number': 7, 'body': body, 'title': title, 'user': {'id': 41898282}}
+        gh = Mock(side_effect=[[], {'number': 7}, issue])
+        self.assertEqual(self.review.publish(gh, packet, self.sha, self.config), 7)
+        self.assertEqual(gh.call_args_list[1].kwargs['payload'], {'title': title, 'body': body})
+        self.assertTrue(gh.call_args.args[0].endswith('/issues/7'))
+        with self.assertRaises(self.review.Closed):
+            self.review.publish(Mock(side_effect=[[], {'number': 7}, {**issue, 'title': 'Wrong'}]),
+                                packet, self.sha, self.config)
+
+    def test_missing_key_or_free_tier_attestation_refuses_before_network(self):
+        for key, attested in [('', 'true'), ('sensitive', ''), ('sensitive', 'false')]:
+            with patch.object(self.review, 'wire') as wire, self.assertRaises(self.review.Closed):
+                self.review.gemini(key, attested)
+            wire.assert_not_called()
+
+    def test_http_429_is_sanitized_and_not_retried(self):
+        error = urllib.error.HTTPError('https://example.invalid', 429, 'private-marker', Message(), io.BytesIO(b'secret'))
+        with patch.object(self.review.OPENER, 'open', side_effect=error) as opener:
+            with self.assertRaisesRegex(self.review.Closed, r'^Gemini: HTTP 429$'):
+                self.review.gemini('mock-key', 'true')({})
+        opener.assert_called_once()
+        request = opener.call_args.args[0]
+        self.assertNotIn('mock-key', request.full_url)
+        self.assertEqual(request.get_header('X-goog-api-key'), 'mock-key')
+        self.assertNotIn('Authorization', request.headers)
+
+    def test_redirect_handler_does_not_forward_credentials(self):
+        self.assertIsNone(self.review.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://other.invalid'))
+
+    def test_ci_verifies_exact_commit_and_dated_stable_job(self):
+        run = {'id': 55, 'head_sha': self.sha, 'event': 'push', 'status': 'completed', 'run_attempt': 2}
+        job = {'id': 99, 'head_sha': self.sha, 'run_id': 55, 'status': 'completed',
+               'name': self.review.STABLE_JOB, 'conclusion': 'success', 'completed_at': '2026-12-05T01:37:31Z'}
+        gh = Mock(side_effect=[{'workflow_runs': [{**run, 'head_sha': self.site}, run]}, {'jobs': [job]}])
+        self.assertEqual(self.review.ci_evidence(gh, self.sha), [55, 99, '2026-12-05T01:37:31Z'])
+        gh = Mock(side_effect=[{'workflow_runs': [run]}, {'jobs': [{**job, 'completed_at': None}]}])
+        self.assertIsNone(self.review.ci_evidence(gh, self.sha))
+
+    def test_inventory_uses_names_not_raw_values_or_arbitrary_stems(self):
+        files = {'configuration.yaml': 'mqtt:\n  password: secret-marker\n',
+                 '.github/ci/external-integrations.json': '{"integrations":[{"domain":"openid","repository":"cavefire/hass-openid"}]}'}
+        with patch.object(self.review, 'git', side_effect=lambda *args: (
+                'packages/integrations/sonoff.yaml\0packages/integrations/private_marker.yaml\0'
+                if args[0] == 'ls-tree' else files[args[-1].split(':', 1)[1]])):
+            self.assertEqual(self.review.inventory(self.sha), ['mqtt', 'openid', 'sonoff'])
+        files['.github/ci/external-integrations.json'] = '{"integrations":[{"domain":"secret_marker","repository":"a/b"}]}'
+        with patch.object(self.review, 'git', side_effect=lambda *args: (
+                'packages/integrations/sonoff.yaml\0' if args[0] == 'ls-tree' else files[args[-1].split(':', 1)[1]])):
+            with self.assertRaises(self.review.Closed):
+                self.review.inventory(self.sha)
+
+    def test_workflow_wires_separate_token_permissions_and_main_only(self):
+        workflow = (Path(__file__).resolve().parents[1] / 'workflows/ha-release-review.yml').read_text()
+        analysis, writer = workflow.split('\n  publish:\n')
+        self.assertIn('schedule:', analysis)
+        self.assertIn('workflow_dispatch:', analysis)
+        self.assertIn("github.ref == 'refs/heads/main'", analysis)
+        self.assertIn('issues: read', analysis)
+        self.assertNotIn('issues: write', analysis)
+        self.assertIn('issues: write', writer)
+        self.assertIn('needs: analyse', writer)
+        self.assertNotIn('GEMINI_API_KEY', writer)
+        self.assertNotIn('deployment', workflow.lower())
