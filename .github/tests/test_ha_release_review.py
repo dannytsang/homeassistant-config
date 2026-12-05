@@ -325,20 +325,20 @@ class ReleaseReviewTest(unittest.TestCase):
 
     def test_both_cli_modes_pass_validated_packet_without_crossing_tokens(self):
         issue_api = Mock(side_effect=[[], {'number': 42}, {}])
-        successful_model = Mock(return_value=self.response())
         common = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': self.sha}
         with tempfile.TemporaryDirectory() as tmp, patch.object(self.review, 'inventory', return_value=self.config):
             output = Path(tmp) / 'outputs'
             analysis_env = {**common, 'GH_TOKEN': 'reader', 'GEMINI_API_KEY': 'gemini-test-key',
-                            'GEMINI_FREE_TIER_CONFIRMED': 'true', 'GITHUB_OUTPUT': str(output)}
+                            'GITHUB_OUTPUT': str(output)}
             with (patch.dict(os.environ, analysis_env, clear=True), patch.object(sys, 'argv', ['tool', 'analyse']),
                   patch.object(self.review, 'github', return_value=self.github) as gh,
                   patch.object(self.review, 'raw_text', side_effect=[self.notes, self.changelog]),
-                  patch.object(self.review, 'gemini', return_value=successful_model) as model,
+                  patch.object(self.review, 'wire', return_value=self.response()) as wire,
                   patch.object(sys, 'stdout', io.StringIO())):
                 self.assertEqual(self.review.main(), 0)
                 gh.assert_called_once_with('reader')
-                model.assert_called_once_with('gemini-test-key', 'true')
+                wire.assert_called_once()
+                self.assertEqual(wire.call_args.args[1:3], ('Gemini', {'x-goog-api-key': 'gemini-test-key'}))
             output_text = output.read_text()
             for value in ('reader', 'gemini-test-key', 'Check MQTT.'):
                 self.assertNotIn(value, output_text)
@@ -368,17 +368,18 @@ class ReleaseReviewTest(unittest.TestCase):
             self.review.publish(Mock(side_effect=[[], {'number': 7}, {**issue, 'title': 'Wrong'}]),
                                 packet, self.sha, self.config)
 
-    def test_missing_key_or_free_tier_attestation_refuses_before_network(self):
-        for key, attested in [('', 'true'), ('sensitive', ''), ('sensitive', 'false')]:
-            with patch.object(self.review, 'wire') as wire, self.assertRaises(self.review.Closed):
-                self.review.gemini(key, attested)
-            wire.assert_not_called()
+    def test_missing_or_blank_key_refuses_before_model_request(self):
+        for key in ('', ' \t'):
+            with self.subTest(key=key), patch.object(self.review, 'wire') as wire:
+                with self.assertRaisesRegex(self.review.Closed, r'^GEMINI_API_KEY is missing$'):
+                    self.review.gemini(key)
+                wire.assert_not_called()
 
     def test_http_429_is_sanitized_and_not_retried(self):
         error = urllib.error.HTTPError('https://example.invalid', 429, 'private-marker', Message(), io.BytesIO(b'secret'))
         with patch.object(self.review.OPENER, 'open', side_effect=error) as opener:
             with self.assertRaisesRegex(self.review.Closed, r'^Gemini: HTTP 429$'):
-                self.review.gemini('mock-key', 'true')({})
+                self.review.gemini('mock-key')({})
         opener.assert_called_once()
         request = opener.call_args.args[0]
         self.assertNotIn('mock-key', request.full_url)

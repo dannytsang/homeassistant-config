@@ -188,9 +188,8 @@ def raw_text(path):
     return wire(RAW + path, 'Official notes', limit=MARKDOWN_CUTOFF, as_json=False)
 
 
-def gemini(key, attested):
+def gemini(key):
     require(bool(key and key.strip()), 'GEMINI_API_KEY is missing')
-    require(attested == 'true', 'GEMINI_FREE_TIER_CONFIRMED must be true for an unbilled project')
 
     def generate(payload):
         return wire(GEMINI, 'Gemini', {'x-goog-api-key': key}, payload, limit=65_536)
@@ -550,10 +549,9 @@ def main():
         require(bool(token), 'GitHub job token is missing')
         api, config = github(token), inventory(sha)
         if mode == 'analyse':
-            # Check the secret/tier only for a release that actually needs review.
+            # Check the key only for a release that actually needs review.
             def generate(payload):
-                return gemini(os.environ.get('GEMINI_API_KEY', ''),
-                              os.environ.get('GEMINI_FREE_TIER_CONFIRMED', ''))(payload)
+                return gemini(os.environ.get('GEMINI_API_KEY', ''))(payload)
 
             packet = analyse(api, raw_text, generate, sha, os.environ.get('REQUESTED_RELEASE', ''), config)
             if packet is None:
