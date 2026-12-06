@@ -104,13 +104,13 @@ def strict_json(text, name):
         raise Closed(f'{name}: invalid JSON') from None
 
 
-def read_response(response, name, limit):
+def read_response(response, name, limit, *, expected_status=(200, 201)):
     """Prove HTTP framing before returning a bounded body to a parser."""
     incomplete = f'{name}: incomplete response'
     too_large = f'{name}: response exceeded its limit'
     lengths = response.headers.get_all('Content-Length', [])
     encodings = response.headers.get_all('Transfer-Encoding', [])
-    require(response.status in (200, 201) and 'Content-Range' not in response.headers,
+    require(response.status in expected_status and 'Content-Range' not in response.headers,
             f'{name}: unexpected response status or range')
     framing = f'{name}: unsupported response framing'
     if not encodings:
@@ -154,6 +154,25 @@ def read_response(response, name, limit):
         content.extend(chunk)
 
 
+def gemini_bad_request_suffix(error):
+    """Best-effort classification; never return provider-controlled text."""
+    if not isinstance(error.fp, http.client.HTTPResponse):
+        return ''
+    try:
+        body = read_response(error.fp, 'Gemini error', 8192, expected_status=(400,))
+        envelope = strict_json(body.decode('utf-8', errors='strict'), 'Gemini error')
+        detail = envelope.get('error') if isinstance(envelope, dict) else None
+        if isinstance(detail, dict) and type(detail.get('code')) is int and detail['code'] == 400:
+            status = detail.get('status')
+            if status == 'INVALID_ARGUMENT':
+                return ' (INVALID_ARGUMENT)'
+            if status == 'FAILED_PRECONDITION':
+                return ' (FAILED_PRECONDITION)'
+    except (Closed, OSError, UnicodeError, http.client.HTTPException):
+        pass  # Diagnostics must never replace the original HTTP status.
+    return ''
+
+
 def wire(url, name, headers=None, payload=None, limit=2_500_000, as_json=True):
     """Only call with internally built URLs; never log headers, bodies or URLs."""
     data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode('utf-8')
@@ -168,8 +187,11 @@ def wire(url, name, headers=None, payload=None, limit=2_500_000, as_json=True):
         text = content.decode('utf-8', errors='strict')
     except urllib.error.HTTPError as exc:
         status = exc.code
-        exc.close()
-        raise Closed(f'{name}: HTTP {status}') from None
+        try:
+            suffix = gemini_bad_request_suffix(exc) if url == GEMINI and status == 400 else ''
+        finally:
+            exc.close()
+        raise Closed(f'{name}: HTTP {status}{suffix}') from None
     except (OSError, UnicodeError, http.client.HTTPException):
         raise Closed(f'{name}: transfer or UTF-8 error') from None
     return strict_json(text, name) if as_json else text
@@ -405,14 +427,15 @@ def duplicate(api, tag):
 
 
 def model_findings(generate, config, chunks):
-    # Constrain Gemini to the same IDs and tuple shape checked locally below.
+    # Keep the provider grammar fixed and small. Dynamic allowlists, section
+    # ranges and the finding cap are prompt instructions and enforced below.
     schema = {
         'type': 'object', 'required': ['findings'], 'additionalProperties': False,
         'properties': {'findings': {
-            'type': 'array', 'minItems': 0, 'maxItems': MAX_FINDINGS,
+            'type': 'array',
             'items': {'type': 'array', 'minItems': 3, 'maxItems': 3, 'prefixItems': [
-                {'type': 'string', 'enum': config},
-                {'type': 'integer', 'minimum': 1, 'maximum': len(chunks)},
+                {'type': 'string'},
+                {'type': 'integer'},
                 {'type': 'string', 'enum': list(CATEGORIES)},
             ]},
         }},
