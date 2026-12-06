@@ -327,7 +327,7 @@ script sample:
         body = r.render(packet, SHA, cfg, chunks)[1]
         self.assertNotIn('**`frontend`**', body)
         self.assertIn('Applicability unresolved', body)
-        self.assertIn('**Bitcoin**', body)
+        self.assertIn('[Bitcoin](', body)
         self.assertIn('#L8-L8', body)
 
     def test_none_keeps_grounded_esphome_breaking_change_visible(self):
@@ -387,7 +387,7 @@ script sample:
     def test_unrelated_line_cannot_support_mqtt_in_a_mixed_notes_section(self):
         for separator in ('\n', '\n\n'):
             text = ('## Mixed changes\nMQTT discovery has a new reconnect interval.' + separator
-                    + 'Delete stale sensor icon in the weather tile.')
+                    + 'The Weather integration now uses a different icon in the weather tile.')
             chunks = [('notes', 101, 100 + len(text.splitlines()), text)]
             candidates = r.candidate_evidence(CONF, chunks)
             self.assertEqual([candidate[-2] for candidate in candidates], ['mqtt'])
@@ -426,6 +426,19 @@ script sample:
         body = r.render(packet, SHA, CONF, chunks)[1]
         self.assertIn('rehearse restoring it', body)
         self.assertIn('does not verify installed versions', body)
+
+    def test_unmapped_changes_keep_citations_without_repeating_the_checklist(self):
+        entry = 'This panel documents a change to a setup not found in the allowlisted hints.'
+        notes = NOTES.replace('## All changes', '\n{% details "Outdoor Station" %}\n' + entry
+                              + '\n{% enddetails %}\n## All changes')
+        packet, chunks = analyse(raw=lambda path: notes if '/_posts/' in path else LOG)
+        title, report = r.render(packet, SHA, CONF, chunks)
+        line = notes.splitlines().index(entry) + 1
+        self.assertEqual(title, f'Home Assistant Core {MONTH} release review')
+        self.assertIn('1 backward-incompatible entry with no allowlisted repository match', report)
+        self.assertIn('[Outdoor Station]', report)
+        self.assertIn(f'#L{line}-L{line}', report)
+        self.assertNotIn(entry, report)
 
     def test_grouped_changelog_does_not_cross_label_another_integration(self):
         chunks = [('changes', 15, 17, '##### Weather\n- Repair MQTT callback ([#12345])\n- Delete sensor tile ([#12346])')]
@@ -480,7 +493,7 @@ script sample:
         self.assertEqual([(c[1], c[-2]) for c in candidates], [(14, 'energy')])
 
     def test_narrative_prompt_and_report_exclude_adjacent_unsupported_passages(self):
-        note = ('The Energy dashboard adds a usage view. The battery now explodes.\n'
+        note = ('The Energy dashboard adds a usage view. The Discord integration now reconnects automatically.\n'
                 '> The Energy dashboard now disables all meters.\n')
         notes = NOTES.replace('## Backward-incompatible changes', note + '\n## Backward-incompatible changes')
 
@@ -496,7 +509,7 @@ script sample:
             analyse(raw=raw, provider=lambda payload: rows(payload, 2))
         def provider(payload):
             offered = str(prompt(payload))
-            for text in ('disables all meters', 'battery now explodes'):
+            for text in ('disables all meters', 'Discord integration'):
                 self.assertNotIn(text, offered)
             return rows(payload, 1)
 
@@ -504,14 +517,14 @@ script sample:
         report = r.render(packet, SHA, CONF, chunks)[1]
         self.assertIn('adds a usage view', report)
         self.assertIn('manual review', report)
-        for text in ('disables all meters', 'battery now explodes'):
+        for text in ('disables all meters', 'Discord integration'):
             self.assertNotIn(text, report)
 
     def test_narrative_claim_keeps_linked_access_condition_but_not_unrelated_prose(self):
         note = ('The Energy dashboard now adds a comparison view.\n'
                 'Only administrators can enable it.\n'
                 'This view requires a configured meter.\n'
-                'This camera requires a firmware update.\n'
+                'To stream the unrelated camera feed, a firmware update is required.\n'
                 'Only editors can access the unrelated weather tile.\n'
                 '> Only guests can access the quoted example.\n')
         notes = NOTES.replace('## Backward-incompatible changes', note + '\n## Backward-incompatible changes')
@@ -533,7 +546,7 @@ script sample:
             self.assertIn(qualifier, report)
         self.assertIn('meet the cited access and setup requirements', report)
         self.assertNotIn('unrelated weather tile', report)
-        self.assertNotIn('camera requires', report)
+        self.assertNotIn('camera feed', report)
         self.assertNotIn('quoted example', report)
 
     def test_narrative_prerequisite_target_survives_offer_and_render(self):
@@ -592,6 +605,110 @@ script sample:
                 elif symbol == 'esphome':
                     self.assertIn('documented receiver prerequisites', row[1])
                     self.assertIn('try receiving a known signal', row[1])
+
+    def test_full_passage_accounts_for_unparsed_access_limits_and_preserves_other_advice(self):
+        claim = 'The Energy dashboard now adds a sample comparison view.'
+        rf = '- **[ESPHome]** devices can now receive radio frequency signals.'
+        config = r.Inventory(['esphome', 'discord'])
+        for separator, condition in (
+            (' ', 'Non-administrators cannot enable it.'),
+            ('\n', 'The sample comparison view is limited to users with administrator access.'),
+            ('\n\n', 'Opening that view is an administrator privilege.'),
+            ('\n', 'To enable comparisons, administrator access is required.'),
+            ('\n', '- This is available to full-access accounts.'),
+            ('\n', 'The beta tier is the exception.'),
+        ):
+            with self.subTest(condition=condition):
+                notes = NOTES.replace('## Backward-incompatible changes',
+                    f'## Comparison view\n{claim}{separator}{condition}\n\n'
+                    f'## Highlights\n{rf}\n\nOur Discord server is now open to everyone.\n\n'
+                    '> The Energy dashboard now disables all meters.\n\n## Backward-incompatible changes')
+                raw = lambda path: notes if '/_posts/' in path else LOG
+
+                def provider(payload):
+                    rows = []
+                    for item in prompt(payload):
+                        passage = '\n'.join(item['lines'])
+                        if claim in passage:
+                            self.assertIn(condition, passage)
+                            self.assertEqual(item['allowed'], ['unknown'])
+                            rows.append([item['ref'], 'unknown', 1, len(item['lines'])])
+                        elif item['symbol'] == 'esphome':
+                            rows.append([item['ref'], 'optional', 1, len(item['lines'])])
+                        else:
+                            rows.append([item['ref'], 'none', 0, 0])
+                        self.assertNotIn('Discord server', passage)
+                        self.assertNotIn('disables all meters', passage)
+                    return reply(rows)
+
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(public_api, raw, generate, SHA, MONTH, config)
+                generate.assert_called_once()
+                report = r.render(packet, SHA, config, chunks)[1]
+                excerpt, advice, _ = report.split(claim, 1)[1].split('\n', 2)
+                self.assertIn(condition.lstrip('- '), excerpt)
+                self.assertIn('could not be verified', advice)
+                self.assertNotIn('try ', advice)
+                self.assertIn('try receiving a known signal', report)
+
+    def test_mcp_option_keeps_admin_scope_that_precedes_the_anchor(self):
+        note = ('- Only administrators can use these tools. Want an AI app that can only look, not touch? '
+                'Set the Model Context Protocol server to expose read-only tools.')
+        chunks = [('notes', 779, 779, note)]
+        candidate, = r.candidate_evidence(r.Inventory([]), chunks)
+        self.assertIn('Only administrators', ' '.join(candidate[4]))
+        self.assertEqual(candidate[1:3], (779, 779))
+
+    def test_same_line_changes_do_not_split_away_a_shared_requirement(self):
+        text = ('The Energy dashboard adds a usage view. The Energy dashboard adds a comparison view. '
+                'Access to both views is reserved for administrators.')
+        candidate, = r.candidate_evidence(r.Inventory([]), [('notes', 90, 90, text)])
+        self.assertEqual(candidate[4], [text])
+        self.assertEqual(r.allowed_dispositions(candidate), {'unknown'})
+
+    def test_interleaved_or_long_passage_is_cited_without_a_partial_excerpt(self):
+        claim = 'The Energy dashboard adds a usage view.'
+        end = 'Availability varies by the selected account.'
+        for middle in ('The Discord integration now reconnects automatically.',
+                       '\n'.join(f'The access note has detail {n}.' for n in range(9))):
+            notes = NOTES.replace('## Backward-incompatible changes',
+                f'## Usage view\n{claim}\n{middle}\n{end}\n\n## Backward-incompatible changes')
+            raw = lambda path: notes if '/_posts/' in path else LOG
+
+            def provider(payload):
+                rows = []
+                for item in prompt(payload):
+                    if claim in item['lines']:
+                        self.assertEqual(item['allowed'], ['unknown'])
+                        self.assertEqual(item['lines'][-1], end)
+                        rows.append([item['ref'], 'unknown', 1, len(item['lines'])])
+                    else:
+                        rows.append([item['ref'], 'none', 0, 0])
+                return reply(rows)
+
+            packet, chunks = analyse(raw=raw, provider=provider)
+            report = r.render(packet, SHA, CONF, chunks)[1]
+            first = notes.splitlines().index(claim) + 1
+            last = notes.splitlines().index(end) + 1
+            self.assertIn(f'#L{first}-L{last}', report)
+            self.assertIn('No trial recommended for this item', report)
+            self.assertNotIn(end, report)
+            self.assertNotIn(claim, report)
+
+    def test_an_energy_removal_cannot_be_dismissed_or_rendered_as_a_trial(self):
+        claim = 'The Energy dashboard no longer compares solar and battery views.'
+        notes = NOTES.replace('## Backward-incompatible changes',
+                              f'## Energy change\n{claim}\n\n## Backward-incompatible changes')
+        raw = lambda path: notes if '/_posts/' in path else LOG
+
+        def provider(payload):
+            return reply([[item['ref'], 'none', 0, 0] if 'none' in item['allowed'] else
+                          [item['ref'], 'unknown', 1, len(item['lines'])] for item in prompt(payload)])
+
+        packet, chunks = analyse(raw=raw, provider=provider)
+        report = r.render(packet, SHA, CONF, chunks)[1]
+        self.assertIn(claim, report)
+        self.assertNotIn('try the documented feature', report)
 
     def test_unsafe_narrative_qualifier_requires_manual_check_without_trial_advice(self):
         claim = 'ESPHome devices can now receive radio-frequency signals.'
@@ -663,7 +780,7 @@ script sample:
         self.assertEqual([row[-2] for row in candidates], ['discord'])
 
     def test_feature_excerpt_cannot_cite_only_heading_or_another_feature(self):
-        chunks = [('notes', 1, 3, '## Energy dashboard\nMQTT reconnect now works.\nThe Energy dashboard adds a comparison view.')]
+        chunks = [('notes', 1, 3, '## Energy dashboard\nMQTT discovery now reconnects.\nThe Energy dashboard adds a comparison view.')]
         generate = Mock(return_value=reply([[1, 'optional', 1, 1]]))
         self.assertEqual(r.model_findings(generate, r.Inventory([]), chunks), [[1, 'optional', 1, 1]])
         self.assertEqual(prompt(generate.call_args.args[0])[0]['lines'], ['The Energy dashboard adds a comparison view.'])
