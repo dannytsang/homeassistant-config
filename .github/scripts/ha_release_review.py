@@ -427,12 +427,12 @@ def duplicate(api, tag):
 
 
 def model_findings(generate, config, chunks):
-    # Keep the provider grammar fixed and small. Dynamic allowlists, section
-    # ranges and the finding cap are prompt instructions and enforced below.
+    # Keep the provider grammar fixed and small. Dynamic allowlists and section
+    # ranges stay in the prompt; the static cap is also part of the grammar.
     schema = {
         'type': 'object', 'required': ['findings'], 'additionalProperties': False,
         'properties': {'findings': {
-            'type': 'array',
+            'type': 'array', 'maxItems': MAX_FINDINGS,
             'items': {'type': 'array', 'minItems': 3, 'maxItems': 3, 'prefixItems': [
                 {'type': 'string'},
                 {'type': 'integer'},
@@ -475,8 +475,9 @@ def model_findings(generate, config, chunks):
         data = strict_json(parts[0]['text'], 'Gemini response')
     except (KeyError, TypeError, IndexError):
         raise Closed('Gemini response was malformed or blocked') from None
-    require(isinstance(data, dict) and set(data) == {'findings'} and isinstance(data['findings'], list)
-            and len(data['findings']) <= MAX_FINDINGS, 'Gemini response did not match the findings contract')
+    require(isinstance(data, dict) and set(data) == {'findings'} and isinstance(data['findings'], list),
+            'Gemini response must be an object containing only a findings array')
+    require(len(data['findings']) <= MAX_FINDINGS, f'Gemini returned more than {MAX_FINDINGS} findings')
     used, results = set(), []
     for ordinal, row in enumerate(data['findings'], 1):
         # Never interpolate model-controlled values, even if the API ignored the schema.

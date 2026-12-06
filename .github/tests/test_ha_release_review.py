@@ -264,7 +264,8 @@ class ReleaseReviewTest(unittest.TestCase):
         large_config = ['mqtt', *(f'synthetic_{n:02}' for n in range(57))]
         large_chunks = [('changes', n, n, f'MQTT update in synthetic entry {n}') for n in range(1, 501)]
         schemas = []
-        for config, chunks in [(self.config, [('patch', 4, 5, 'MQTT update')]), (large_config, large_chunks)]:
+        for config, chunks in [(self.config, [('patch', 4, 5, 'MQTT update')]),
+                               (large_config, large_chunks[:203]), (large_config, large_chunks)]:
             section_id = len(chunks)
             response = self.response(json.dumps({'findings': [['mqtt', section_id, 'notable']]}))
             with (self.subTest(section_count=len(chunks)), patch.object(
@@ -284,7 +285,8 @@ class ReleaseReviewTest(unittest.TestCase):
             self.assertFalse(schema['additionalProperties'])
             self.assertEqual(schema['required'], ['findings'])
             array = schema['properties']['findings']
-            self.assertEqual(set(array), {'type', 'items'})
+            self.assertEqual(set(array), {'type', 'items', 'maxItems'})
+            self.assertEqual(array['maxItems'], 24)
             self.assertEqual(array['type'], 'array')
             row = array['items']
             self.assertEqual((row['type'], row['minItems'], row['maxItems']), ('array', 3, 3))
@@ -295,7 +297,8 @@ class ReleaseReviewTest(unittest.TestCase):
             self.assertCountEqual(category['enum'], ['breaking', 'notable', 'compatibility'])
             doc, start, end, _ = chunks[section_id - 1]
             self.assertEqual(findings, [['mqtt', doc, start, end, 'notable']])
-        self.assertEqual(schemas[0], schemas[1])
+        for schema in schemas[1:]:
+            self.assertEqual(schemas[0], schema)
 
     def test_gemini_http_errors_stop_cli_with_only_allowlisted_diagnostics(self):
         sentinel = 'SYNTHETIC_PRIVATE_VALUE'
@@ -411,15 +414,59 @@ class ReleaseReviewTest(unittest.TestCase):
                 self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
                                     Mock(return_value=response), self.sha, '', self.config)
 
-    def test_model_schema_does_not_replace_count_or_lexical_grounding(self):
-        chunks = [('notes', n, n, 'MQTT update') for n in range(1, 26)]
-        for rows, reason in [([['mqtt', n, 'notable'] for n in range(1, 26)], 'findings contract'),
-                             ([['openid', 1, 'notable']], 'does not name the integration')]:
-            envelope = self.response(json.dumps({'findings': rows}))
-            with (self.subTest(reason=reason),
-                  patch.object(self.review.OPENER, 'open', return_value=fixed_length(json.dumps(envelope).encode())),
-                  self.assertRaisesRegex(self.review.Closed, reason)):
-                self.review.model_findings(self.review.gemini('synthetic-key'), self.config, chunks)
+    def test_analyse_enforces_findings_cap_even_if_provider_ignores_schema(self):
+        sentinel = 'SYNTHETIC_PRIVATE_VALUE'
+        config = ['mqtt', *(f'synthetic_{n:02}' for n in range(57))]
+        chunks = [('notes', n, n, 'MQTT update ' + sentinel) for n in range(1, 204)]
+        rows = [['mqtt', n, 'notable'] for n in range(1, 36)]
+        overflow = 'Gemini returned more than 24 findings'
+        shape = 'Gemini response must be an object containing only a findings array'
+        cases = [
+            ('exact cap', {'findings': rows[:24]}, None),
+            ('one over', {'findings': rows[:25]}, overflow),
+            ('observed overflow size', {'findings': rows}, overflow),
+            ('overflow with untrusted tail', {'findings': rows[:-1] + [sentinel]}, overflow),
+            ('not an object', [sentinel], shape),
+            ('missing findings', {}, shape),
+            ('extra key', {'findings': [], sentinel: True}, shape),
+            ('not an array', {'findings': sentinel}, shape),
+        ]
+        for case, data, error in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'outputs'
+                env = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main',
+                       'GITHUB_SHA': self.sha, 'GH_TOKEN': sentinel, 'GEMINI_API_KEY': sentinel,
+                       'GITHUB_OUTPUT': str(output)}
+                github = Mock(side_effect=self.github)
+                envelope = json.dumps(self.response(json.dumps(data))).encode()
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (patch.dict(os.environ, env, clear=True),
+                      patch.object(self.review, 'github', return_value=github),
+                      patch.object(self.review, 'inventory', return_value=config),
+                      patch.object(self.review, 'evidence', return_value=(self.site, 2, chunks)),
+                      patch.object(self.review.OPENER, 'open', return_value=fixed_length(envelope)) as opener,
+                      patch.object(sys, 'argv', ['review', 'analyse']),
+                      patch.object(sys, 'stdout', stdout), patch.object(sys, 'stderr', stderr)):
+                    self.assertEqual(self.review.main(), 1 if error else 0)
+                opener.assert_called_once()
+                self.assertTrue(all(not call.kwargs for call in github.call_args_list))
+                if error:
+                    self.assertFalse(output.exists())
+                    self.assertEqual(stdout.getvalue(), '')
+                    self.assertEqual(stderr.getvalue(), f'Release review stopped: {error}\n')
+                else:
+                    self.assertEqual(stderr.getvalue(), '')
+                    packet = output.read_text()
+                    self.assertNotIn(sentinel, packet + stdout.getvalue())
+                    self.assertEqual(json.loads(packet.removeprefix('packet='))['findings'],
+                                     [['mqtt', 'notes', n, n, 'notable'] for n in range(1, 25)])
+
+    def test_model_schema_does_not_replace_lexical_grounding(self):
+        chunks = [('notes', 1, 1, 'MQTT update')]
+        envelope = self.response('{"findings":[["openid",1,"notable"]]}')
+        with (patch.object(self.review.OPENER, 'open', return_value=fixed_length(json.dumps(envelope).encode())),
+              self.assertRaisesRegex(self.review.Closed, 'does not name the integration')):
+            self.review.model_findings(self.review.gemini('synthetic-key'), self.config, chunks)
 
     def test_writer_rejects_tampering_before_issue_api(self):
         packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
