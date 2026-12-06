@@ -1,0 +1,62 @@
+name: Home Assistant Core release review
+
+# yamllint disable-line rule:truthy
+on:
+  schedule:
+    - cron: '37 8 * * *'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Stable Core tag (YYYY.M.P); leave empty for latest
+        required: false
+        type: string
+
+permissions: {}
+
+# The latest and an explicit version can refer to the same release.
+concurrency:
+  group: ha-core-release-review
+  cancel-in-progress: false
+
+jobs:
+  analyse:
+    if: ${{ github.repository == 'dannytsang/homeassistant-config' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      packet: ${{ steps.review.outputs.packet }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Prepare and validate advisory review
+        id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REQUESTED_RELEASE: ${{ inputs.release }}
+        run: python3 -B .github/scripts/ha_release_review.py analyse
+
+  publish:
+    needs: analyse
+    if: ${{ needs.analyse.outputs.packet != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate, deduplicate and publish issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_PACKET: ${{ needs.analyse.outputs.packet }}
+        run: python3 -B .github/scripts/ha_release_review.py publish
