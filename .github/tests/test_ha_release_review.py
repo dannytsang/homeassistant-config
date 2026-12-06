@@ -46,7 +46,7 @@ class ReleaseReviewTest(unittest.TestCase):
                           '### Frontend\n- Refresh dashboard controls ([@maintainer] - [frontend#12345])\n')
         self.config = ['mqtt', 'openid']
 
-    def response(self, findings='{"findings":[["mqtt",2,"breaking"]]}', reason='STOP'):
+    def response(self, findings='{"findings":[[1,"breaking"]]}', reason='STOP'):
         return {'candidates': [{'finishReason': reason, 'content': {'parts': [{'text': findings}]}}]}
 
     def github(self, path, **_):
@@ -92,13 +92,13 @@ class ReleaseReviewTest(unittest.TestCase):
         tag = '2026.12.1'
         exact = {**self.month, 'tag_name': tag, 'body': '- Repair MQTT regression ([#123456]).'}
         gh = Mock(side_effect=lambda p: exact if p.endswith('/tags/' + tag) else self.github(p))
-        model = Mock(return_value=self.response('{"findings":[["mqtt",1,"notable"]]}'))
+        model = Mock(return_value=self.response('{"findings":[[1,"notable"]]}'))
         packet = self.review.analyse(gh, Mock(side_effect=[self.notes, self.changelog]), model,
                                      self.sha, tag, self.config)
         self.assertIn('Repair MQTT regression', json.dumps(model.call_args.args))
         self.assertIn('Exact patch notes', self.review.render(packet, self.sha, self.config)[1])
         evidence = json.loads(model.call_args.args[0]['contents'][0]['parts'][0]['text'])['evidence']
-        self.assertEqual({label for _, label, _ in evidence}, {'Exact patch notes'})
+        self.assertEqual({label for label, _, _ in evidence}, {'Exact patch notes'})
         tampered = {**packet, 'findings': [['mqtt', 'notes', 4, 7, 'breaking']]}
         with self.assertRaises(self.review.Closed):
             self.review.render(tampered, self.sha, self.config)
@@ -141,7 +141,8 @@ class ReleaseReviewTest(unittest.TestCase):
         exact = {**self.month, 'tag_name': tag, 'body': '- Repair MQTT regression ([@maintainer] - [#123457]).'}
         gh = Mock(side_effect=lambda p: exact if p.endswith('/tags/' + tag) else self.github(p))
         later = '## 2026.12.3 - December 21\n- LATER MQTT removal ([@maintainer] - [#123458]).\n'
-        model = Mock(return_value=self.response())  # Citation to section 2, which must not exist.
+        # The later MQTT section must not produce a second match reference.
+        model = Mock(return_value=self.response('{"findings":[[2,"breaking"]]}'))
         with self.assertRaisesRegex(self.review.Closed, 'allowlist'):
             self.review.analyse(gh, Mock(side_effect=[self.notes + later, self.changelog + later]),
                                 model, self.sha, tag, self.config)
@@ -260,15 +261,43 @@ class ReleaseReviewTest(unittest.TestCase):
         self.assertEqual(packet['findings'], [])
         self.assertIn('This does not establish compatibility.', self.review.render(packet, self.sha, self.config)[1])
 
+    def test_wire_offers_only_lexically_grounded_pairs_and_decodes_source_coordinates(self):
+        config = ['mqtt', 'zigbee', 'device_tracker']
+        chunks = [
+            ('notes', 1, 2, 'preMQTT mqtt_bridge zhab device_trackerish'),
+            ('notes', 4, 7, '{% details "ZHA" %}\nUpdate MQTT and device tracker.'),
+            ('changes', 30, 37, '- Fix MQTT ([#12345]); DEVICE_TRACKER also changed.'),
+        ]
+        envelope = self.response('{"findings":[[2,"breaking"],[5,"compatibility"]]}')
+        with patch.object(self.review.OPENER, 'open',
+                          return_value=fixed_length(json.dumps(envelope).encode())) as opener:
+            findings = self.review.model_findings(self.review.gemini('synthetic-key'), config, chunks)
+        self.assertEqual(findings, [['zigbee', 'notes', 4, 7, 'breaking'],
+                                    ['device_tracker', 'changes', 30, 37, 'compatibility']])
+        opener.assert_called_once()
+        wire = json.loads(opener.call_args.args[0].data)
+        self.assertEqual(json.loads(wire['contents'][0]['parts'][0]['text']), {'evidence': [
+            ['Official monthly release notes', chunks[0][3], []],
+            ['Official monthly release notes', chunks[1][3], [[1, 'mqtt'], [2, 'zigbee'], [3, 'device_tracker']]],
+            ['Official monthly changelog', chunks[2][3], [[4, 'mqtt'], [5, 'device_tracker']]],
+        ]})
+
     def test_gemini_request_uses_same_typed_schema_at_realistic_inventory_and_section_scale(self):
-        large_config = ['mqtt', *(f'synthetic_{n:02}' for n in range(57))]
-        large_chunks = [('changes', n, n, f'MQTT update in synthetic entry {n}') for n in range(1, 501)]
+        large_config = ['mqtt', *(f'synthetic_{n:02}' for n in range(56)), 'zigbee']
+        large_chunks = [('changes', n, n, 'ZHA and MQTT update' if n in (203, 500)
+                         else f'Unrelated changelog entry {n}') for n in range(1, 501)]
         schemas = []
-        for config, chunks in [(self.config, [('patch', 4, 5, 'MQTT update')]), (large_config, large_chunks)]:
-            section_id = len(chunks)
-            response = self.response(json.dumps({'findings': [['mqtt', section_id, 'notable']]}))
-            with (self.subTest(section_count=len(chunks)), patch.object(
-                    self.review.OPENER, 'open', return_value=fixed_length(json.dumps(response).encode())) as opener):
+        for config, chunks in [(self.config, [('patch', 4, 5, 'MQTT update')]),
+                               (large_config, large_chunks[:203]), (large_config, large_chunks)]:
+            refs = [[1, 'mqtt']]
+            rows = [[1, 'notable']]
+            if config is large_config:
+                last_ref = 4 if len(chunks) == 500 else 2
+                rows = [[last_ref - 1, 'notable'], [last_ref, 'compatibility']]
+                refs.extend([[2, 'zigbee']])
+            response = self.response(json.dumps({'findings': rows}))
+            with patch.object(self.review.OPENER, 'open',
+                              return_value=fixed_length(json.dumps(response).encode())) as opener:
                 findings = self.review.model_findings(self.review.gemini('synthetic-key'), config, chunks)
             opener.assert_called_once()
             request = json.loads(opener.call_args.args[0].data)
@@ -278,24 +307,32 @@ class ReleaseReviewTest(unittest.TestCase):
             schema = generation.get('responseJsonSchema')
             self.assertIsNotNone(schema, 'JSON MIME type alone does not constrain the findings')
             schemas.append(schema)
-            self.assertEqual(prompt['integration_ids'], config)
-            self.assertEqual([entry[0] for entry in prompt['evidence']], list(range(1, section_id + 1)))
+            self.assertEqual(set(prompt), {'evidence'})
+            self.assertEqual([entry[:2] for entry in prompt['evidence']],
+                             [[self.review.DOC_NAMES[doc], text] for doc, _, _, text in chunks])
+            expected_refs = {203: refs, 500: [[3, 'mqtt'], [4, 'zigbee']]} if config is large_config else {1: refs}
+            self.assertEqual([entry[2] for entry in prompt['evidence']],
+                             [expected_refs.get(n, []) for n in range(1, len(chunks) + 1)])
             self.assertEqual(schema['type'], 'object')
             self.assertFalse(schema['additionalProperties'])
             self.assertEqual(schema['required'], ['findings'])
             array = schema['properties']['findings']
-            self.assertEqual(set(array), {'type', 'items'})
+            self.assertEqual(set(array), {'type', 'items', 'maxItems'})
+            self.assertEqual(array['maxItems'], 24)
             self.assertEqual(array['type'], 'array')
             row = array['items']
-            self.assertEqual((row['type'], row['minItems'], row['maxItems']), ('array', 3, 3))
-            integration, section, category = row['prefixItems']
-            self.assertEqual(integration, {'type': 'string'})
-            self.assertEqual(section, {'type': 'integer'})
+            self.assertEqual((row['type'], row['minItems'], row['maxItems']), ('array', 2, 2))
+            match_ref, category = row['prefixItems']
+            self.assertEqual(match_ref, {'type': 'integer'})
             self.assertEqual(category['type'], 'string')
             self.assertCountEqual(category['enum'], ['breaking', 'notable', 'compatibility'])
-            doc, start, end, _ = chunks[section_id - 1]
-            self.assertEqual(findings, [['mqtt', doc, start, end, 'notable']])
-        self.assertEqual(schemas[0], schemas[1])
+            doc, start, end, _ = chunks[-1]
+            names = [['mqtt', doc, start, end, 'notable']]
+            if config is large_config:
+                names.append(['zigbee', doc, start, end, 'compatibility'])
+            self.assertEqual(findings, names)
+        for schema in schemas[1:]:
+            self.assertEqual(schemas[0], schema)
 
     def test_gemini_http_errors_stop_cli_with_only_allowlisted_diagnostics(self):
         sentinel = 'SYNTHETIC_PRIVATE_VALUE'
@@ -356,20 +393,20 @@ class ReleaseReviewTest(unittest.TestCase):
     def test_invalid_findings_report_only_row_and_reason(self):
         chunks = [('notes', 1, 1, 'MQTT update')]
         cases = [
-            ({'integration_id': 'PRIVATE'}, 'expected a three-item array'),
-            (['mqtt', 1], 'expected a three-item array'),
-            (['mqtt', 1, 'breaking', 'PRIVATE'], 'expected a three-item array'),
-            ([None, 1, 'breaking'], 'integration ID must be a string'),
-            ([['mqtt'], 1, 'breaking'], 'integration ID must be a string'),
-            (['MQTT', 1, 'breaking'], 'integration ID is not allowed'),
-            (['PRIVATE', 1, 'breaking'], 'integration ID is not allowed'),
-            (['mqtt', '1', 'breaking'], 'section ID must be an integer'),
-            (['mqtt', True, 'breaking'], 'section ID must be an integer'),
-            (['mqtt', 1.0, 'breaking'], 'section ID must be an integer'),
-            (['mqtt', 0, 'breaking'], 'section ID is out of range'),
-            (['mqtt', 2, 'breaking'], 'section ID is out of range'),
-            (['mqtt', 1, None], 'category must be a string'),
-            (['mqtt', 1, 'PRIVATE'], 'category is not allowed'),
+            ({'match_ref': 'PRIVATE'}, 'expected a two-item array'),
+            ([1], 'expected a two-item array'),
+            ([1, 1, 'breaking'], 'expected a two-item array'),
+            ([None, 'breaking'], 'match reference must be an integer'),
+            ([[1], 'breaking'], 'match reference must be an integer'),
+            (['MQTT', 'breaking'], 'match reference must be an integer'),
+            (['PRIVATE', 'breaking'], 'match reference must be an integer'),
+            (['1', 'breaking'], 'match reference must be an integer'),
+            ([True, 'breaking'], 'match reference must be an integer'),
+            ([1.0, 'breaking'], 'match reference must be an integer'),
+            ([0, 'breaking'], 'match reference is out of range'),
+            ([2, 'breaking'], 'match reference is out of range'),
+            ([1, None], 'category must be a string'),
+            ([1, 'PRIVATE'], 'category is not allowed'),
         ]
         for invalid, reason in cases:
             with self.subTest(reason=reason, invalid=invalid):
@@ -380,46 +417,104 @@ class ReleaseReviewTest(unittest.TestCase):
 
     def test_mixed_findings_stop_analysis_without_packet_or_private_logs(self):
         sentinel = 'SYNTHETIC_PRIVATE_VALUE'
-        response = self.response(json.dumps({'findings': [['mqtt', 2, 'breaking'], ['mqtt', sentinel, 'notable']]}))
-        model = Mock(return_value=response)
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with tempfile.TemporaryDirectory() as tmp:
-            output = Path(tmp) / 'packet'
-            env = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': self.sha,
-                   'GH_TOKEN': sentinel, 'GEMINI_API_KEY': sentinel, 'GITHUB_OUTPUT': str(output)}
-            with (patch.dict(os.environ, env, clear=True), patch.object(self.review, 'github', return_value=self.github),
-                  patch.object(self.review, 'inventory', return_value=self.config),
-                  patch.object(self.review, 'raw_text', side_effect=[self.notes, self.changelog]),
-                  patch.object(self.review, 'gemini', return_value=model), patch.object(sys, 'argv', ['review', 'analyse']),
-                  patch.object(sys, 'stdout', stdout), patch.object(sys, 'stderr', stderr)):
-                self.assertEqual(self.review.main(), 1)
-            self.assertFalse(output.exists())
-        model.assert_called_once()
-        self.assertEqual(stdout.getvalue(), '')
-        self.assertEqual(stderr.getvalue(), 'Release review stopped: Gemini finding 2 violated the evidence allowlist: '
-                                            'section ID must be an integer\n')
+        config = ['mqtt', *(f'synthetic_{n:02}' for n in range(56)), 'zigbee']
+        chunks = [('changes', n, n, 'MQTT update') for n in range(1, 204)]
+        row_error = 'Gemini finding 2 violated the evidence allowlist: '
+        cases = [
+            *[([value, 'notable'], row_error + 'match reference must be an integer')
+              for value in ('zigbee', 'zha', 'ZIGBEE', '203', sentinel, True, 203.0)],
+            *[([value, 'notable'], row_error + 'match reference is out of range') for value in (-1, 0, 204)],
+            ([1, sentinel], row_error + 'category is not allowed'),
+            ([58, 203, 'notable'], row_error + 'expected a two-item array'),
+            ([2, 'notable'], 'Gemini returned duplicate evidence matches'),
+        ]
+        for ordinal, (invalid, reason) in enumerate(cases):
+            with self.subTest(case=ordinal), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'packet'
+                env = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': self.sha,
+                       'GH_TOKEN': sentinel, 'GEMINI_API_KEY': sentinel, 'GITHUB_OUTPUT': str(output)}
+                envelope = self.response(json.dumps({'findings': [[2, 'breaking'], invalid]}))
+                response = fixed_length(json.dumps(envelope).encode())
+                github = Mock(side_effect=self.github)
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (patch.dict(os.environ, env, clear=True), patch.object(self.review, 'github', return_value=github),
+                      patch.object(self.review, 'inventory', return_value=config),
+                      patch.object(self.review, 'evidence', return_value=(self.site, 2, chunks)),
+                      patch.object(self.review.OPENER, 'open', return_value=response) as opener,
+                      patch.object(sys, 'argv', ['review', 'analyse']), patch.object(sys, 'stdout', stdout),
+                      patch.object(sys, 'stderr', stderr)):
+                    self.assertEqual(self.review.main(), 1)
+                self.assertFalse(output.exists())
+                opener.assert_called_once()
+                self.assertTrue(all(not call.kwargs for call in github.call_args_list))
+                self.assertEqual(stdout.getvalue(), '')
+                self.assertEqual(stderr.getvalue(), f'Release review stopped: {reason}\n')
 
     def test_no_unvalidated_model_content_crosses_to_writer(self):
         for response in [self.response(reason='MAX_TOKENS'), self.response('{"findings":[],"text":"@all"}'),
-                         self.response('{"findings":[["@user",2,"breaking"]]}'),
-                         self.response('{"findings":[["mqtt",1000,"breaking"]]}'),
-                         self.response('{"findings":[["mqtt",2,"leak"]]}'),
-                         self.response('{"findings":[["mqtt",true,"breaking"]]}'),
+                         self.response('{"findings":[["@user","breaking"]]}'),
+                         self.response('{"findings":[[1000,"breaking"]]}'),
+                         self.response('{"findings":[[1,"leak"]]}'),
+                         self.response('{"findings":[[true,"breaking"]]}'),
                          self.response('{"findings":[],"findings":[]}'),
-                         self.response('{"findings":[["mqtt",2,"notable"],["mqtt",2,"breaking"]]}')]:
+                         self.response('{"findings":[[1,"notable"],[1,"breaking"]]}')]:
             with self.subTest(response=response), self.assertRaises(self.review.Closed):
                 self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
                                     Mock(return_value=response), self.sha, '', self.config)
 
-    def test_model_schema_does_not_replace_count_or_lexical_grounding(self):
-        chunks = [('notes', n, n, 'MQTT update') for n in range(1, 26)]
-        for rows, reason in [([['mqtt', n, 'notable'] for n in range(1, 26)], 'findings contract'),
-                             ([['openid', 1, 'notable']], 'does not name the integration')]:
-            envelope = self.response(json.dumps({'findings': rows}))
-            with (self.subTest(reason=reason),
-                  patch.object(self.review.OPENER, 'open', return_value=fixed_length(json.dumps(envelope).encode())),
-                  self.assertRaisesRegex(self.review.Closed, reason)):
-                self.review.model_findings(self.review.gemini('synthetic-key'), self.config, chunks)
+    def test_analyse_enforces_findings_cap_even_if_provider_ignores_schema(self):
+        sentinel = 'SYNTHETIC_PRIVATE_VALUE'
+        config = ['mqtt', *(f'synthetic_{n:02}' for n in range(57))]
+        chunks = [('notes', n, n, 'MQTT update ' + sentinel) for n in range(1, 204)]
+        rows = [[n, 'notable'] for n in range(1, 36)]
+        overflow = 'Gemini returned more than 24 findings'
+        shape = 'Gemini response must be an object containing only a findings array'
+        cases = [
+            ('exact cap', {'findings': rows[:24]}, None),
+            ('one over', {'findings': rows[:25]}, overflow),
+            ('observed overflow size', {'findings': rows}, overflow),
+            ('overflow with untrusted tail', {'findings': rows[:-1] + [sentinel]}, overflow),
+            ('not an object', [sentinel], shape),
+            ('missing findings', {}, shape),
+            ('extra key', {'findings': [], sentinel: True}, shape),
+            ('not an array', {'findings': sentinel}, shape),
+        ]
+        for case, data, error in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'outputs'
+                env = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main',
+                       'GITHUB_SHA': self.sha, 'GH_TOKEN': sentinel, 'GEMINI_API_KEY': sentinel,
+                       'GITHUB_OUTPUT': str(output)}
+                github = Mock(side_effect=self.github)
+                envelope = json.dumps(self.response(json.dumps(data))).encode()
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (patch.dict(os.environ, env, clear=True),
+                      patch.object(self.review, 'github', return_value=github),
+                      patch.object(self.review, 'inventory', return_value=config),
+                      patch.object(self.review, 'evidence', return_value=(self.site, 2, chunks)),
+                      patch.object(self.review.OPENER, 'open', return_value=fixed_length(envelope)) as opener,
+                      patch.object(sys, 'argv', ['review', 'analyse']),
+                      patch.object(sys, 'stdout', stdout), patch.object(sys, 'stderr', stderr)):
+                    self.assertEqual(self.review.main(), 1 if error else 0)
+                opener.assert_called_once()
+                self.assertTrue(all(not call.kwargs for call in github.call_args_list))
+                if error:
+                    self.assertFalse(output.exists())
+                    self.assertEqual(stdout.getvalue(), '')
+                    self.assertEqual(stderr.getvalue(), f'Release review stopped: {error}\n')
+                else:
+                    self.assertEqual(stderr.getvalue(), '')
+                    packet = output.read_text()
+                    self.assertNotIn(sentinel, packet + stdout.getvalue())
+                    self.assertEqual(json.loads(packet.removeprefix('packet='))['findings'],
+                                     [['mqtt', 'notes', n, n, 'notable'] for n in range(1, 25)])
+
+    def test_model_cannot_invent_a_match_even_with_a_schema_valid_integer(self):
+        chunks = [('notes', 1, 1, 'MQTT update'), ('notes', 5, 5, 'Unavailable openidish update')]
+        envelope = self.response('{"findings":[[2,"notable"]]}')
+        with (patch.object(self.review.OPENER, 'open', return_value=fixed_length(json.dumps(envelope).encode())),
+              self.assertRaisesRegex(self.review.Closed, 'match reference is out of range')):
+            self.review.model_findings(self.review.gemini('synthetic-key'), self.config, chunks)
 
     def test_writer_rejects_tampering_before_issue_api(self):
         packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
@@ -468,11 +563,15 @@ class ReleaseReviewTest(unittest.TestCase):
         self.assertEqual(self.review.publish(api, packet, self.sha, self.config), 13)
         self.assertIn('payload', api.call_args_list[1].kwargs)
 
-    def test_model_cannot_cite_a_section_that_does_not_name_the_integration(self):
-        with self.assertRaisesRegex(self.review.Closed, 'does not name'):
-            self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
-                                Mock(return_value=self.response('{"findings":[["openid",2,"breaking"]]}')),
-                                self.sha, '', self.config)
+    def test_no_eligible_pairs_still_requires_a_valid_explicit_empty_response(self):
+        chunks = [('notes', 1, 1, 'Unrelated update')]
+        empty = Mock(return_value=self.response('{"findings":[]}'))
+        self.assertEqual(self.review.model_findings(empty, self.config, chunks), [])
+        empty.assert_called_once()
+        invalid = Mock(return_value=self.response())
+        with self.assertRaisesRegex(self.review.Closed, 'match reference is out of range'):
+            self.review.model_findings(invalid, self.config, chunks)
+        invalid.assert_called_once()
 
     def test_both_cli_modes_pass_validated_packet_without_crossing_tokens(self):
         issue_api = Mock(side_effect=[[], {'number': 42}, {}])
