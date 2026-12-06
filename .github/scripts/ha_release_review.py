@@ -49,6 +49,7 @@ ALIASES = {'cloud': ('home assistant cloud', 'home assistant link', 'nabu casa')
            'home_assistant_mobile': ('mobile app', 'companion app'),
            'homeassistant': ('home assistant',), 'lg': ('lg webos tv', 'webostv'),
            'openid': ('openid connect', 'oidc'), 'tesla': ('tesla fleet',), 'zigbee': ('zha',)}
+PANEL_NAMES = {'home assistant supervisor': 'supervisor', 'zigbee home automation': 'zigbee'}
 DISPOSITIONS = {'before': 'Check before upgrading', 'migration': 'Plan a conditional migration',
                 'rollback': 'Review rollback before upgrading', 'after': 'Check after upgrading',
                 'optional': 'Optional improvements', 'custom': 'Custom components',
@@ -599,25 +600,42 @@ def domain_named(name, text, *, group=''):
             or bool(re.search(rf'(?im)\{{% details ["\']?{name}["\']? %\}}|\b{name} integration\b', text)))
 
 
+def panel_title(heading):
+    panel = re.fullmatch(r'\{% details ["\']?(.*?)["\']? %\}', heading.partition('\n')[2])
+    return panel[1] if panel else ''
+
+
+def subject_matches(name, text, *, title='', group=''):
+    if title:
+        # The official title is the affected subject, not every domain mentioned in the body.
+        # Try the complete title first, then explicit co-subjects (e.g. Recorder and SQL).
+        subjects = [title, *re.split(r'\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+', title, flags=re.IGNORECASE)]
+        return any(PANEL_NAMES.get(part.casefold()) == name or domain_named(name, '', group=part)
+                   for part in subjects if part)
+    return domain_named(name, text, group=group)
+
+
 def candidate_evidence(config, chunks):
     config = as_inventory(config)
     public_domains = set(config.names) & (ROOT_HINTS | PACKAGE_HINTS | EXTERNAL_HINTS)
     candidates = []
     for doc, start, end, heading, lines in release_units(chunks):
         text = '\n'.join(lines)
-        # Remove link destinations before matching domains; paths and incidental references are not subjects.
-        scope = without_link_targets(heading + '\n' + text)
-        exact = {symbol for symbol in ACTION_FIELDS if mentions(symbol, scope)}
+        title = panel_title(heading)
+        group = heading if doc == 'changes' else ''
+        scope = without_link_targets(text)
+        exact = {symbol for symbol in ACTION_FIELDS if mentions(symbol, scope)
+                 and (not (title or group) or subject_matches(symbol.split('.')[0], scope, title=title, group=group))}
         covered = {symbol.split('.')[0] for symbol in exact}
         symbols = [(symbol, 'action' if symbol in config.facts else 'unverified-action') for symbol in sorted(exact)]
         for name in sorted(public_domains - covered):
-            if domain_named(name, scope, group=heading if doc == 'changes' else ''):
+            if subject_matches(name, scope, title=title, group=group):
                 kind = 'custom' if name in config.external else 'repo-hint'
                 symbols.append((name, kind))
         symbols.extend((feature, 'feature') for feature, pattern in FEATURES.items()
-                       if doc == 'notes' and re.search(pattern, scope, re.IGNORECASE))
-        if not symbols and re.match(BREAKING_HEADING + r'\n', heading) and '{% details ' in heading:
-            if config.external and re.search(r'\{% details ["\']?Custom integrations\b', heading, re.IGNORECASE):
+                       if doc == 'notes' and not title and re.search(pattern, scope, re.IGNORECASE))
+        if not symbols and title and re.match(BREAKING_HEADING + r'\n', heading):
+            if config.external and re.match(r'Custom integrations\b', title, re.IGNORECASE):
                 symbols.append(('custom integrations', 'custom-api'))
             else:
                 symbols.append(('unmapped', 'unmapped'))
@@ -652,17 +670,23 @@ def allowed_dispositions(candidate):
     return {'after', 'optional', 'none', 'unknown'}
 
 
-def breaking_action_excerpt(candidate):
-    """A model dismissal cannot erase an explicit breaking change to a known action."""
+def breaking_fallback(candidate):
+    """A dismissal cannot turn missing applicability evidence into no action."""
     _, start, _, _, lines, symbol, kind = candidate
-    if kind != 'action' or not is_breaking(candidate):
+    if not is_breaking(candidate):
         return None
     for first, last, paragraph in prose_units(lines, start):
+        if kind in ('repo-hint', 'custom', 'unmapped', 'unverified-action'):
+            for offset, line in enumerate(paragraph):
+                if line.strip() and not line.lstrip().startswith('#'):
+                    # This source establishes a change, not that this installation uses the affected behavior.
+                    return 'unknown', first + offset - start + 1, min(last, first + offset + 7) - start + 1
+        if kind != 'action':
+            continue
         for offset, line in enumerate(paragraph):
             if mentions(symbol, without_link_targets(line)):
-                # Include surrounding text of this change, but never quote an adjacent paragraph.
                 context_start = first + max(0, offset - 2)
-                return context_start - start + 1, min(last, context_start + 7) - start + 1
+                return 'before', context_start - start + 1, min(last, context_start + 7) - start + 1
     return None
 
 
@@ -701,9 +725,8 @@ def validate_findings(rows, candidates):
             if kind in ('repo-hint', 'custom'):
                 # An official changelog group or explicitly titled details panel can supply scope.
                 # A mention elsewhere in an ordinary section cannot lend scope to the selected lines.
-                panel = heading.partition('\n')[2]
-                require(domain_named(symbol, excerpt, group=heading if doc == 'changes' else '')
-                        or (panel and domain_named(symbol, without_link_targets(panel))),
+                require(subject_matches(symbol, excerpt, title=panel_title(heading),
+                                        group=heading if doc == 'changes' else ''),
                         err + 'excerpt does not name the integration or have explicit source scope')
             if disposition == 'optional' and candidate[-1] == 'feature':
                 require(re.search(FEATURES[candidate[-2]], excerpt, re.IGNORECASE)
@@ -744,9 +767,10 @@ def model_findings(generate, config, chunks):
             'if the excerpt documents a downgrade limitation, after for a relevant behavior to smoke-test, optional '
             'for a useful new capability, custom for an explicit custom-component concern, unknown when '
             'applicability or the source is inconclusive, and none (coordinates 0,0) for incidental mentions '
-            'or no useful action. A repo hint is not a confirmed config entry; an action declaration does '
-            'not expose values: a documented breaking change naming a declared action still needs a conditional '
-            'check. A custom domain only proves the CI manifest lists it. Do not omit any ref.'
+            'or no useful action. Use the official title or group as the subject, not incidental body terms. '
+            'A documented breaking change with unknown deployment applicability belongs in unknown, not none. '
+            'A repo hint is not a confirmed config entry; an action declaration does not expose values; '
+            'a custom domain only proves the CI manifest lists it. Do not omit any ref.'
         )}]},
         'contents': [{'role': 'user', 'parts': [{'text': json.dumps({'evidence': annotated}, ensure_ascii=False)}]}],
         'generationConfig': {'responseMimeType': 'application/json', 'responseJsonSchema': schema,
@@ -907,11 +931,11 @@ def render(packet, sha, config, chunks):
     for ref, disposition, first, last in findings:
         candidate = candidates[ref - 1]
         if disposition == 'none':
-            fallback = breaking_action_excerpt(candidate)
+            fallback = breaking_fallback(candidate)
             if fallback is None:
                 none += 1
                 continue
-            disposition, (first, last) = 'before', fallback
+            disposition, first, last = fallback
         doc, start, _, heading, source, symbol, kind = candidate
         require((doc == 'patch') == patch, 'Candidate source does not belong to the exact release')
         excerpt = public_excerpt(source[first - 1:last])
@@ -924,8 +948,8 @@ def render(packet, sha, config, chunks):
             reference += f' · [change #{pr[2]}](https://github.com/home-assistant/{project}/pull/{pr[2]})'
         label = 'Public source excerpt' if excerpt else 'Read the cited source; no safe short excerpt was available'
         subject = f'`{symbol}`'
-        if kind in ('unmapped', 'custom-api') and (panel := re.search(r'{% details ["\']?(.*?)["\']? %}', heading)):
-            subject = public_excerpt([panel[1]]) or subject
+        if kind in ('unmapped', 'custom-api') and (title := panel_title(heading)):
+            subject = public_excerpt([title]) or subject
         grouped[disposition].append(f'- **{subject}** — {reference}. '
                                     f'{label}{": “" + excerpt + "”" if excerpt else "."}\n'
                                     f'  {recommendation(symbol, kind, disposition, base, config, excerpt)}')

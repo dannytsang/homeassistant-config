@@ -126,8 +126,11 @@ identifiers with evidence types. It does not get configuration paths, contents,
 values, device/entity names, or live state. It selects a disposition and source
 lines for each screened candidate. The script validates all references, quotes
 the public source as text, and renders conditional checks and optional trials.
-An official breaking-change entry that names a verified action remains a linked
-pre-upgrade check even if Gemini returns no action.
+Named release panels and changelog groups identify the affected subjects;
+incidental mentions in those entries do not imply another integration changed.
+An official breaking change naming a verified action remains a linked
+pre-upgrade check even if Gemini returns no action. Other breaking changes with
+unverified applicability remain linked as unresolved, not counted as no action.
 Malformed, incomplete, over-budget or drifting evidence stops publication
 rather than producing a truncated review. The screen cannot prove absence or
 compatibility; dynamic actions, UI-only entries and live behavior need manual checks.

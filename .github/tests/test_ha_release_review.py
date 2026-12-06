@@ -310,6 +310,64 @@ script sample:
                          '#L8-L9', 'owntracks.yaml#L12', 'Check `retain` and `payload`', 'No action indicated for 2 of 3'):
             self.assertIn(expected, body)
 
+    def test_breaking_panel_does_not_turn_the_bitcoin_display_aside_into_a_frontend_change(self):
+        notes = NOTES.replace('"MQTT"', '"Bitcoin"').replace(
+            'MQTT action `mqtt.publish` now rejects retained messages with an empty payload.\n'
+            'Existing calls with a nonempty payload are unaffected.',
+            'The Bitcoin sensors now report numbers instead of rounded text. '
+            'Templates and automations get the full value; the dashboard still rounds it for display.')
+        cfg = r.Inventory(['frontend'], {'frontend': [('configuration.yaml', 6)]})
+
+        def provider(payload):
+            return reply([[item['ref'], 'before', 1, 1] if item['symbol'] == 'frontend' and 'Bitcoin' in item['context']
+                          else [item['ref'], 'none', 0, 0] for item in prompt(payload)])
+
+        packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                   provider, SHA, MONTH, cfg)
+        body = r.render(packet, SHA, cfg, chunks)[1]
+        self.assertNotIn('**`frontend`**', body)
+        self.assertIn('Applicability unresolved', body)
+        self.assertIn('**Bitcoin**', body)
+        self.assertIn('#L8-L8', body)
+
+    def test_none_keeps_grounded_esphome_breaking_change_visible(self):
+        notes = NOTES.replace('"MQTT"', '"ESPHome"').replace(
+            'MQTT action `mqtt.publish` now rejects retained messages with an empty payload.\n'
+            'Existing calls with a nonempty payload are unaffected.',
+            'Timers set by voice on ESPHome voice satellites now belong to the satellite’s timer list entity. '
+            'Reloading the ESPHome integration now clears its active and paused timers. '
+            'Avoid reloading while timers are running, or set them again after the reload.')
+        cfg = r.Inventory(['esphome'], {'esphome': [('packages/integrations/esphome.yaml', 1)]})
+
+        def provider(payload):
+            return reply([[item['ref'], 'none', 0, 0] for item in prompt(payload)])
+
+        packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                   provider, SHA, MONTH, cfg)
+        body = r.render(packet, SHA, cfg, chunks)[1]
+        for expected in ('Applicability unresolved', 'active and paused timers', '#L8-L8',
+                         'esphome.yaml#L1', 'If you use ESPHome voice timers', 'No action indicated for 1 of 2'):
+            self.assertIn(expected, body)
+
+    def test_multi_subject_panel_only_offers_named_integrations_and_their_actions(self):
+        text = ('## Backward-incompatible changes\n{% details "Recorder and ESPHome" %}\n'
+                'Reload behavior now changes. The dashboard still works; `mqtt.publish` is unaffected.\n'
+                '{% enddetails %}')
+        cfg = r.Inventory(['recorder', 'esphome', 'frontend', 'mqtt'], CONF.facts)
+        chunks = [('notes', 1, 4, text)]
+        candidates = r.candidate_evidence(cfg, chunks)
+        self.assertEqual([item[-2] for item in candidates], ['esphome', 'recorder'])
+        rows = [[1, 'before', 1, 1], [2, 'unknown', 1, 1]]
+        self.assertEqual(r.model_findings(lambda _: reply(rows), cfg, chunks), rows)
+
+    def test_panel_subjects_support_oxford_comma_and_official_display_name(self):
+        text = ('## Backward-incompatible changes\n'
+                '{% details "Recorder, SQL, and Home Assistant Supervisor" %}\n'
+                'Startup behavior changes.\n{% enddetails %}')
+        cfg = r.Inventory(['recorder', 'supervisor', 'homeassistant'])
+        self.assertEqual([item[-2] for item in r.candidate_evidence(cfg, [('notes', 1, 4, text)])],
+                         ['recorder', 'supervisor'])
+
     def test_none_keeps_explicit_breaking_action_from_exact_patch(self):
         def api(path):
             data = public_api(path)
