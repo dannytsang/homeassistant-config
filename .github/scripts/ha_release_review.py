@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import html
 import http.client
 import json
 import os
@@ -703,7 +704,7 @@ def subject_matches(name, text, *, title='', group=''):
 
 
 NARRATIVE_PREDICATE = re.compile(
-    r'\s+(?:now\s+(?!and\b)\w+|(?:can|will)\s+now\s+\w+|no longer\s+\w+|'
+    r'\s+(?:now\s+(?!and\b)\w+|(?:can|will)\s+now\s+\w+|(?:(?:can|will)\s+)?no longer\s+\w+|'
     r'(?:has|have)\s+(?:an? new|changed|been (?:added|removed|renamed|updated|replaced))\b|'
     r'(?:adds?|changes?|drops?|introduces?|replaces?|removes?|renames?)\s+\S)', re.IGNORECASE)
 NARRATIVE_LABEL = re.compile(r'^\s*(?:[-+*]\s+)?\*\*\[([^\]]+)\](?:\([^)]*\))?\*\*')
@@ -714,6 +715,20 @@ NARRATIVE_INLINE = re.compile(
 NARRATIVE_CONTINUATION = re.compile(
     r'^(?:It (?:lists|shows|displays|includes)\b|(?:Pick|Select|Choose)\s+[^.!?]*\b(?:each one|one of them)\b|'
     r'(?:This (?:only )?applies|This only affects|This does not affect)\b)', re.IGNORECASE)
+CLAIM_REFERENCE = r'(?:it|they|them|(?:this|that)(?:\s+(?P<noun>\w+))?)'
+CLAIM_CONDITION = r'(?:requires?\b|(?:must|needs? to)\b|(?:is|are|works?|can)\b[^.!?]*\bonly\b)'
+ONLY_AUDIENCE = re.compile(r'^Only\s+[^.!?]+\s+(?:can|may)\s+[^.!?]+\s+' + CLAIM_REFERENCE
+                           + r'(?:\s+(?:in|on|from|with)\b[^.!?]*)?[.!?]?$', re.IGNORECASE)
+
+
+def narrative_condition(sentence, subject, antecedent):
+    """A restriction needs a reference to the current claim or its subject."""
+    condition = ONLY_AUDIENCE.match(sentence) or re.match(
+        rf'^(?:{CLAIM_REFERENCE}|(?:the\s+)?{subject})\s+{CLAIM_CONDITION}', sentence, re.IGNORECASE)
+    if not condition:
+        return False
+    noun = condition['noun']
+    return noun is None or mentions(noun, antecedent)
 
 
 def narrative_claims(symbol, kind, source):
@@ -742,6 +757,7 @@ def narrative_claims(symbol, kind, source):
     prose = NARRATIVE_INLINE.sub(hide_inline, source)
     label = ''
     claim = None
+    antecedent = ''
     for span in NARRATIVE_SENTENCE.finditer(prose):
         # Linked labels on integration highlights also scope their follow-up sentences.
         sentence = span[0]
@@ -757,7 +773,8 @@ def narrative_claims(symbol, kind, source):
         documented_option = (symbol, kind) == ('mcp', 'feature') and re.match(
             r'Set the ' + subject + r' to expose read-only tools\b', sentence, re.IGNORECASE)
         if (statement and claim and not named and not source[claim[1]:span.start()].strip()
-                and NARRATIVE_CONTINUATION.match(sentence)):
+                and not changed and (NARRATIVE_CONTINUATION.match(sentence)
+                                     or narrative_condition(sentence, subject, antecedent))):
             # Include only directly attached usage/exception text, not an unrelated
             # sentence that happened to share this paragraph or physical line.
             claim = claim[0], span.end()
@@ -769,6 +786,7 @@ def narrative_claims(symbol, kind, source):
             if kind in ('action', 'unverified-action') and left and source[left - 1:left] == '`':
                 left -= 1  # Include the opening delimiter hidden for subject matching.
             claim = left, span.end()
+            antecedent = sentence
         else:
             claim = None
     if claim:
@@ -1019,7 +1037,33 @@ def public_excerpt(lines):
     return re.sub(r'[^\w\s,.!?;:()/-]', lambda match: f'&#{ord(match[0])};', text)
 
 
-def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''):
+RF_SIGNALS = r'radio[ -]frequency signals?\b'
+RF_SUBJECT = re.compile(r'^(?:the\s+)?(?:ESPHome|\[ESPHome\])(?:\s+(?:integration|devices?))?\s+(.*)', re.IGNORECASE)
+
+
+def esphome_rf_effect(candidate):
+    doc, _, _, heading, lines, symbol, _ = candidate
+    if (doc, heading, symbol) != ('notes', '', 'esphome'):
+        return None
+    # Read the governing statement, not an RF mention in a qualifier or example.
+    statement = NARRATIVE_SENTENCE.match(' '.join(lines))
+    if not statement:
+        return None
+    text = html.unescape(public_excerpt([statement[0]]))
+    predicate = RF_SUBJECT.match(text)
+    if not predicate or not re.search(RF_SIGNALS, predicate[1], re.IGNORECASE):
+        return None
+    predicate = predicate[1]
+    if re.match(r'(?:(?:(?:can|will) )?no longer receive|(?:now )?(?:drops?|removes?) support for(?: receiving)?)\s+'
+                + RF_SIGNALS, predicate, re.IGNORECASE):
+        return 'removal'
+    if (re.match(r'can now receive\s+' + RF_SIGNALS, predicate, re.IGNORECASE)
+            and not re.search(r'\b(?:but|instead|no longer|replaces?)\b', predicate, re.IGNORECASE)):
+        return 'addition'
+    return 'uncertain'
+
+
+def recommendation(symbol, kind, disposition, base, config, excerpt, audience='', rf_effect=None):
     links = [f'[{path}:{line}]({base}/{path}#L{line})' if line else f'[CI manifest]({base}/{path})'
              for path, line in config.facts.get(symbol, ())]
     pointer = ', '.join(links[:5])
@@ -1069,15 +1113,23 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         return (where + 'If you use ESPHome voice timers, reload the integration on a test instance with '
                 'a timer running and compare its state with the behavior described above. The repository '
                 'does not verify which satellites or timers are active.')
-    if symbol == 'esphome' and 'radio frequency' in excerpt.lower():
+    if rf_effect:
         where = f'ESPHome repository hint: {pointer}. ' if pointer else ''
-        return (where + 'If you have suitable ESPHome receiver hardware and a compatible remote or sensor, '
-                'try receiving a known signal on a test device and check that Home Assistant sees it. '
-                'No compatible radio hardware or live device was verified; no change is needed to keep the current setup.')
+        if rf_effect == 'removal':
+            return (where + 'If your setup relies on the affected receiver, check its hardware and firmware against '
+                    'the cited limitation before upgrading. Test a supported alternative and any dependent '
+                    'automations on a test device. No receiver or live dependency was verified.')
+        if rf_effect == 'addition':
+            return (where + 'If you have suitable ESPHome receiver hardware and a compatible remote or sensor, '
+                    'try receiving a known signal on a test device and check that Home Assistant sees it. '
+                    'No compatible radio hardware or live device was verified.')
+        return (where + 'Verify what changed for your receiver and device versions before deciding whether to '
+                'test or migrate. No receiver or live dependency was verified.')
     if kind == 'feature':
         return {'mcp': 'If you use an MCP client, evaluate the documented capability on a test instance first; '
                        'verify access scope and keep existing controls unless the new setup is useful.',
-                'energy': 'If you use the Energy dashboard, try the documented feature on a test instance and '
+                'energy': 'If you use the Energy dashboard and meet the cited access and setup requirements, '
+                          'try the documented feature on a test instance and '
                           'compare its output with your existing energy views before changing a dashboard.'}[symbol]
     where = f'Checked-in configuration hint: {pointer}. ' if pointer else ''
     return (where + f'Check whether the specific `{symbol}` behavior in the cited change is used by a configured '
@@ -1128,7 +1180,12 @@ def render(packet, sha, config, chunks):
     none = 0
     for ref, disposition, first, last in findings:
         candidate = candidates[ref - 1]
-        if disposition == 'none':
+        rf_effect = esphome_rf_effect(candidate)
+        if rf_effect == 'removal':
+            disposition, first, last = 'before', 1, len(candidate[4])
+        elif rf_effect == 'uncertain':
+            disposition, first, last = 'unknown', 1, len(candidate[4])
+        elif disposition == 'none':
             fallback = breaking_fallback(candidate)
             if fallback is None:
                 none += 1
@@ -1141,6 +1198,8 @@ def render(packet, sha, config, chunks):
         excerpt = public_excerpt(source[first - 1:last])
         if not excerpt:
             disposition = 'unknown'
+            if rf_effect:
+                rf_effect = 'uncertain'
         url = urls[doc] + ('' if doc == 'patch' else f'#L{start + first - 1}-L{start + last - 1}')
         reference = f'[{DOC_NAMES[doc]}]({url})'
         if doc == 'patch' and (pr := re.search(r'\[(frontend)?#([1-9][0-9]{0,8})\]', source[0])):
@@ -1154,7 +1213,7 @@ def render(packet, sha, config, chunks):
             subject = audience or public_excerpt([title]) or subject
         grouped[disposition].append(f'- **{subject}** — {reference}. '
                                     f'{label}{": “" + excerpt + "”" if excerpt else "."}\n'
-                                    f'  {recommendation(symbol, kind, disposition, base, config, excerpt, audience)}')
+                                    f'  {recommendation(symbol, kind, disposition, base, config, excerpt, audience, rf_effect)}')
     if config.external:
         names = ', '.join(f'`{name}`' for name in sorted(config.external & EXTERNAL_HINTS))
         grouped['custom'].append(f'- [CI inventory]({base}/.github/ci/external-integrations.json): {names}. '

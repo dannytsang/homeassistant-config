@@ -131,9 +131,13 @@ incidental mentions in those entries do not imply another integration changed.
 Outside these structured sections, the screen offers only bounded statements
 of changed behavior for the named subject. Code examples, quotes, headings, and
 incidental mentions do not establish relevance. Gemini must cite the complete
-offered statement; the renderer quotes that same passage, not neighboring
-text. The issue links the full notes for manual review of highlights the screen
-could not assess; a missing finding is not a compatibility verdict.
+offered passage, including directly attached prerequisites or exceptions that
+the screen can attribute to the claim. The renderer quotes that same passage,
+not neighboring text. A documented ESPHome radio receiver loss remains a
+conditional pre-upgrade check, not an optional feature or a no-action finding;
+the repository does not establish which hardware is in use. The issue links
+the full notes for manual review of highlights the screen could not assess;
+a missing finding is not a compatibility verdict.
 Within a breaking-change panel, separately delimited entries and explicitly
 addressed app audiences are reviewed independently. Attribution and reference
 definitions are not change evidence. The report cites the complete entry so

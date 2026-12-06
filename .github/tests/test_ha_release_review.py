@@ -507,6 +507,73 @@ script sample:
         for text in ('disables all meters', 'battery now explodes'):
             self.assertNotIn(text, report)
 
+    def test_narrative_claim_keeps_linked_access_condition_but_not_unrelated_prose(self):
+        note = ('The Energy dashboard now adds a comparison view.\n'
+                'Only administrators can enable it.\n'
+                'This view requires a configured meter.\n'
+                'This camera requires a firmware update.\n'
+                'Only editors can access the unrelated weather tile.\n'
+                '> Only guests can access the quoted example.\n')
+        notes = NOTES.replace('## Backward-incompatible changes', note + '\n## Backward-incompatible changes')
+        raw = lambda path: notes if '/_posts/' in path else LOG
+
+        def provider(payload, shorten=False):
+            evidence = prompt(payload)
+            rows = [[item['ref'], 'none', 0, 0] for item in evidence]
+            item, = [item for item in evidence if note.splitlines()[0] == item['lines'][0]]
+            self.assertEqual(item['lines'], note.splitlines()[:3])
+            rows[item['ref'] - 1] = [item['ref'], 'optional', 1, 1 if shorten else len(item['lines'])]
+            return reply(rows)
+
+        packet, chunks = analyse(raw=raw, provider=provider)
+        with self.assertRaisesRegex(r.Closed, 'claim span'):
+            analyse(raw=raw, provider=lambda payload: provider(payload, shorten=True))
+        report = r.render(packet, SHA, CONF, chunks)[1]
+        for qualifier in note.splitlines()[1:3]:
+            self.assertIn(qualifier, report)
+        self.assertIn('meet the cited access and setup requirements', report)
+        self.assertNotIn('unrelated weather tile', report)
+        self.assertNotIn('camera requires', report)
+        self.assertNotIn('quoted example', report)
+
+    def test_esphome_rf_recommendation_follows_change_polarity(self):
+        cases = (
+            ('can now receive radio frequency signals from compatible remotes', 'optional',
+             'try receiving a known signal'),
+            ('no longer receive radio frequency signals through legacy receivers', 'optional',
+             'If your setup relies on the affected receiver'),
+            ('no longer receive radio frequency signals through legacy receivers', 'none',
+             'If your setup relies on the affected receiver'),
+            ('can no longer receive radio frequency signals through legacy receivers', 'after',
+             'If your setup relies on the affected receiver'),
+            ('now handle radio frequency signals differently', 'optional',
+             'Verify what changed for your receiver and device versions'),
+            ('now handle radio frequency signals differently', 'none',
+             'Verify what changed for your receiver and device versions'),
+        )
+        config = r.Inventory(['esphome'])
+        for change, disposition, expected in cases:
+            with self.subTest(change=change, disposition=disposition):
+                notes = NOTES.replace('## Backward-incompatible changes',
+                    f'ESPHome devices {change}.\n\n## Backward-incompatible changes')
+                raw = lambda path: notes if '/_posts/' in path else LOG
+
+                def provider(payload):
+                    rows = []
+                    for item in prompt(payload):
+                        if item['symbol'] == 'esphome' and change in ' '.join(item['lines']) and disposition != 'none':
+                            rows.append([item['ref'], disposition, 1, len(item['lines'])])
+                        else:
+                            rows.append([item['ref'], 'none', 0, 0])
+                    return reply(rows)
+
+                packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
+                report = r.render(packet, SHA, config, chunks)[1]
+                self.assertIn(expected, report)
+                self.assertNotIn('no change is needed to keep the current setup', report)
+                if 'no longer' in change:
+                    self.assertNotIn('try receiving a known signal', report)
+
     def test_narrative_integration_bullet_does_not_reassign_its_component_to_another_domain(self):
         text = ('- **[System Bridge]** turns your computer into a device. The media player can now seek. '
                 '**[Discord]** now reconnects automatically.')
