@@ -257,6 +257,81 @@ class ReleaseReviewTest(unittest.TestCase):
                                      Mock(return_value=self.response('{"findings":[]}')),
                                      self.sha, '', self.config)
         self.assertEqual(packet['findings'], [])
+        self.assertIn('This does not establish compatibility.', self.review.render(packet, self.sha, self.config)[1])
+
+    def test_gemini_request_constrains_findings_to_the_sent_ids(self):
+        for chunks, section_id in [([('patch', 4, 5, 'MQTT update')], 1),
+                                   ([('notes', 1, 3, 'Intro'), ('changes', 4, 6, 'MQTT update')], 2)]:
+            response = self.response(json.dumps({'findings': [['mqtt', section_id, 'notable']]}))
+            with (self.subTest(section_count=len(chunks)), patch.object(
+                    self.review.OPENER, 'open', return_value=fixed_length(json.dumps(response).encode())) as opener):
+                findings = self.review.model_findings(self.review.gemini('synthetic-key'), self.config, chunks)
+            opener.assert_called_once()
+            request = json.loads(opener.call_args.args[0].data)
+            prompt = json.loads(request['contents'][0]['parts'][0]['text'])
+            schema = request['generationConfig'].get('responseJsonSchema')
+            self.assertIsNotNone(schema, 'JSON MIME type alone does not constrain the findings')
+            self.assertEqual(schema['type'], 'object')
+            self.assertFalse(schema['additionalProperties'])
+            self.assertEqual(schema['required'], ['findings'])
+            array = schema['properties']['findings']
+            self.assertEqual((array['type'], array['minItems'], array['maxItems']), ('array', 0, 24))
+            row = array['items']
+            self.assertEqual((row['type'], row['minItems'], row['maxItems']), ('array', 3, 3))
+            integration, section, category = row['prefixItems']
+            self.assertEqual(integration, {'type': 'string', 'enum': prompt['integration_ids']})
+            ids = [entry[0] for entry in prompt['evidence']]
+            self.assertEqual(section, {'type': 'integer', 'minimum': min(ids), 'maximum': max(ids)})
+            self.assertEqual(category['type'], 'string')
+            self.assertCountEqual(category['enum'], ['breaking', 'notable', 'compatibility'])
+            doc, start, end, _ = chunks[section_id - 1]
+            self.assertEqual(findings, [['mqtt', doc, start, end, 'notable']])
+
+    def test_invalid_findings_report_only_row_and_reason(self):
+        chunks = [('notes', 1, 1, 'MQTT update')]
+        cases = [
+            ({'integration_id': 'PRIVATE'}, 'expected a three-item array'),
+            (['mqtt', 1], 'expected a three-item array'),
+            (['mqtt', 1, 'breaking', 'PRIVATE'], 'expected a three-item array'),
+            ([None, 1, 'breaking'], 'integration ID must be a string'),
+            ([['mqtt'], 1, 'breaking'], 'integration ID must be a string'),
+            (['MQTT', 1, 'breaking'], 'integration ID is not allowed'),
+            (['PRIVATE', 1, 'breaking'], 'integration ID is not allowed'),
+            (['mqtt', '1', 'breaking'], 'section ID must be an integer'),
+            (['mqtt', True, 'breaking'], 'section ID must be an integer'),
+            (['mqtt', 1.0, 'breaking'], 'section ID must be an integer'),
+            (['mqtt', 0, 'breaking'], 'section ID is out of range'),
+            (['mqtt', 2, 'breaking'], 'section ID is out of range'),
+            (['mqtt', 1, None], 'category must be a string'),
+            (['mqtt', 1, 'PRIVATE'], 'category is not allowed'),
+        ]
+        for invalid, reason in cases:
+            with self.subTest(reason=reason, invalid=invalid):
+                envelope = self.response(json.dumps({'findings': [invalid]}))
+                with self.assertRaises(self.review.Closed) as exc:
+                    self.review.model_findings(Mock(return_value=envelope), self.config, chunks)
+                self.assertEqual(str(exc.exception), f'Gemini finding 1 violated the evidence allowlist: {reason}')
+
+    def test_mixed_findings_stop_analysis_without_packet_or_private_logs(self):
+        sentinel = 'SYNTHETIC_PRIVATE_VALUE'
+        response = self.response(json.dumps({'findings': [['mqtt', 2, 'breaking'], ['mqtt', sentinel, 'notable']]}))
+        model = Mock(return_value=response)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'packet'
+            env = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': self.sha,
+                   'GH_TOKEN': sentinel, 'GEMINI_API_KEY': sentinel, 'GITHUB_OUTPUT': str(output)}
+            with (patch.dict(os.environ, env, clear=True), patch.object(self.review, 'github', return_value=self.github),
+                  patch.object(self.review, 'inventory', return_value=self.config),
+                  patch.object(self.review, 'raw_text', side_effect=[self.notes, self.changelog]),
+                  patch.object(self.review, 'gemini', return_value=model), patch.object(sys, 'argv', ['review', 'analyse']),
+                  patch.object(sys, 'stdout', stdout), patch.object(sys, 'stderr', stderr)):
+                self.assertEqual(self.review.main(), 1)
+            self.assertFalse(output.exists())
+        model.assert_called_once()
+        self.assertEqual(stdout.getvalue(), '')
+        self.assertEqual(stderr.getvalue(), 'Release review stopped: Gemini finding 2 violated the evidence allowlist: '
+                                            'section ID must be an integer\n')
 
     def test_no_unvalidated_model_content_crosses_to_writer(self):
         for response in [self.response(reason='MAX_TOKENS'), self.response('{"findings":[],"text":"@all"}'),
