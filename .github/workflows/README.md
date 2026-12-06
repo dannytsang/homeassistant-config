@@ -106,7 +106,7 @@ The workflow proves that the webhook was requested; the final pull, local check,
 | `_ha-validate.yml` | Called by push/pull | Reusable validation logic (yamllint, ESPHome, HA stable/beta/dev) |
 | `security.yml` | Push, PR, weekly Monday | Secret scanning (TruffleHog, Gitleaks), dependency audit of resolved external integrations, and Bandit for CI Python |
 | `metrics.yml` | Push, weekly Sunday | Config statistics and health checks |
-| `labeler.yml` | Pull requests | Auto-applies labels based on file changes |
+| `labeler.yml` | Hourly on the upstream default branch at :17 UTC | Reconciles file-based labels on open PRs |
 | `stale.yml` | Daily | Marks stale issues/PRs for closure |
 
 ### External Integration Validation
@@ -339,10 +339,23 @@ Both scripts (`.github/scripts/*.sh`) are called by multiple workflow jobs. Chan
 - Manual runs allow explicit selection of HA stable validation, ESPHome validation, and deploy.
 
 ### Labeler workflow
-- `labeler.yml` uses `pull_request_target` intentionally.
-- Reason: fork-based PRs need base-repository permissions to apply labels.
-- Constraint: this workflow must remain metadata-only.
-- Do not add PR-head checkout or execution of PR code to this workflow.
+
+`labeler.yml` scans open pull requests, including drafts and forks, at :17 UTC
+each hour on `dannytsang/homeassistant-config`'s default branch (`main`). It
+adds matching labels and removes configured labels that no longer match;
+labels outside [the labeler config](../labeler.yml) are left alone. Labels
+are eventual, not immediate: GitHub may delay or drop scheduled runs, and a
+PR closed before a scan may never be labelled.
+
+The discovery job can only read PRs. The writer can read the trusted config
+and update PR labels. No `pull_request_target` exception, PR checkout,
+PR-code execution, or extra secret is needed. Create all configured labels
+in the repository before relying on the workflow (including
+`custom-components` and `frontend`); do not add `issues: write` to let it
+create labels during a run.
+
+Run the offline workflow regression from the repository root (requires
+PyYAML, Bash, and jq): `python3 -B .github/tests/test_pr_labeler.py`.
 
 ### Branch protection / check naming
 - Stable required check names should remain unchanged unless branch protection is updated deliberately.
@@ -365,11 +378,14 @@ Default guidance:
 
 ## Troubleshooting notes
 
-### Fork PR labeler failures
-- Symptom: `Resource not accessible by integration`
-- Cause: fork PRs need base-repository permissions for metadata writes
-- Current design: use `pull_request_target` for metadata-only labelling
-- Guardrail: do not add PR-head checkout or PR-code execution to that workflow
+### Missing PR labels
+
+Look for the latest scheduled **PR Labeler** run on `main`, not a per-PR run.
+If the workflow stopped running, check whether GitHub disabled it after 60
+days of inactivity on the public repository. If it ran but could not apply
+a configured label, check that the label exists in the base repository.
+Switching to `pull_request` would not fix this: the token on fork PR runs
+cannot write labels by default.
 
 ### CI prep script effects
 - Validation results may reflect CI preparation, not raw repo state
