@@ -107,7 +107,48 @@ The workflow proves that the webhook was requested; the final pull, local check,
 | `security.yml` | Push, PR, weekly Monday | Secret scanning (TruffleHog, Gitleaks), dependency audit of resolved external integrations, and Bandit for CI Python |
 | `metrics.yml` | Push, weekly Sunday | Config statistics and health checks |
 | `labeler.yml` | Hourly on the upstream default branch at :17 UTC | Reconciles file-based labels on open PRs |
+| `ha-release-review.yml` | Daily or manual exact stable Core tag | Produces an advisory upgrade brief and creates or refreshes the exact-version review issue |
 | `stale.yml` | Daily | Marks stale issues/PRs for closure |
+
+### Home Assistant Core Release Reviews
+
+The [release review workflow](ha-release-review.yml) screens the official Core
+release for the exact `YYYY.M.P` tag. Base releases use pinned monthly notes and
+changelog sections; patch reviews use their own Core release notes, not the
+monthly release or later patches. The issue links the release passages and any
+relevant checked-in evidence. A checked-in action reference does not establish
+its effective inputs or live use, and the external integration manifest is a CI
+inventory, not a list of HACS installations.
+
+Gemini gets public release text and allowlisted Home Assistant schema/domain
+identifiers with evidence types. It does not get configuration paths, contents,
+values, device/entity names, or live state. It selects a disposition and source
+lines for each screened candidate. The script validates all references, quotes
+the public source as text, and renders conditional checks and optional trials.
+Malformed, incomplete, over-budget or drifting evidence stops publication
+rather than producing a truncated review. The screen cannot prove absence or
+compatibility; dynamic actions, UI-only entries and live behavior need manual checks.
+
+Only the publisher can write issues. The schedule/manual runs share a workflow
+concurrency group. For a release, the publisher scans both open and closed
+issues, finds the exact standalone marker in a trusted bot issue in this repo,
+and updates only the generated body block. Unchanged content is a no-op. Legacy
+body text is retained and the first new brief is appended; comments, title and
+open/closed state are not modified. Put notes in comments or outside the
+generated block. Ambiguous identity, a concurrently observed change or an
+edited generated block stops publication. Avoid editing the issue body while
+the publisher runs: GitHub provides no atomic compare-and-swap for issue bodies.
+
+For an authorised local preview, supply `GEMINI_API_KEY` via the approved secret
+environment, then run from the repository (read-only `GH_TOKEN` is optional):
+
+```sh
+GITHUB_SHA="$(git rev-parse origin/main)" REQUESTED_RELEASE=2026.12.0 \
+  python3 -B .github/scripts/ha_release_review.py dry-run
+```
+
+`dry-run` makes one Gemini request and prints the advisory brief; it does not
+write an Actions packet, create or edit an issue, deploy, or change configuration.
 
 ### External Integration Validation
 
