@@ -715,20 +715,47 @@ NARRATIVE_INLINE = re.compile(
 NARRATIVE_CONTINUATION = re.compile(
     r'^(?:It (?:lists|shows|displays|includes)\b|(?:Pick|Select|Choose)\s+[^.!?]*\b(?:each one|one of them)\b|'
     r'(?:This (?:only )?applies|This only affects|This does not affect)\b)', re.IGNORECASE)
-CLAIM_REFERENCE = r'(?:it|they|them|(?:this|that)(?:\s+(?P<noun>\w+))?)'
-CLAIM_CONDITION = r'(?:requires?\b|(?:must|needs? to)\b|(?:is|are|works?|can)\b[^.!?]*\bonly\b)'
-ONLY_AUDIENCE = re.compile(r'^Only\s+[^.!?]+\s+(?:can|may)\s+[^.!?]+\s+' + CLAIM_REFERENCE
-                           + r'(?:\s+(?:in|on|from|with)\b[^.!?]*)?[.!?]?$', re.IGNORECASE)
+CLAIM_CONDITION = re.compile(
+    r'\b(?:must|requires?|needs?\s+to|only|(?:is|are)\s+(?:required|necessary|restricted))\b', re.IGNORECASE)
+PURPOSE = r'(?:in order )?to\s+[\w-]+(?:\s+(.+?))?'
+PURPOSE_FIRST = re.compile(r'^' + PURPOSE + r',\s+(.+)$', re.IGNORECASE)
+PURPOSE_LAST = re.compile(r'^(.+?)\s+' + PURPOSE + r'$', re.IGNORECASE)
+ONLY_AUDIENCE = re.compile(r'^Only\s+[^.!?]+?\s+(?:can|may)\s+[\w-]+\s+(.+)$', re.IGNORECASE)
+ONLY_WHEN = re.compile(r'^.+?\s+(?:can|may)\s+only\s+[\w-]+\s+(.+?)\s+(?:if|when)\s+.+$', re.IGNORECASE)
+DIRECT_CONDITION = re.compile(
+    r'^(.+?)\s+((?:must|requires?|needs?|only|is|are|works?|can)\b.*)', re.IGNORECASE)
 
 
-def narrative_condition(sentence, subject, antecedent):
-    """A restriction needs a reference to the current claim or its subject."""
-    condition = ONLY_AUDIENCE.match(sentence) or re.match(
-        rf'^(?:{CLAIM_REFERENCE}|(?:the\s+)?{subject})\s+{CLAIM_CONDITION}', sentence, re.IGNORECASE)
-    if not condition:
-        return False
-    noun = condition['noun']
-    return noun is None or mentions(noun, antecedent)
+def condition_target(target, antecedent):
+    """Resolve the target separately from the words that impose a restriction."""
+    if not target:
+        return 'unresolved'
+    target = target.casefold().strip()
+    if target in {'it', 'they', 'them', 'this', 'that', 'these', 'those'}:
+        return 'linked'
+    # Drop a determiner, not the description (e.g. 'those signals' still needs 'signals').
+    named = re.sub(r'^(?:the|this|that|these|those)\s+', '', target)
+    if mentions(named, antecedent):
+        return 'linked'
+    # A generic target or subset might refer to the claim, but cannot establish which behavior is restricted.
+    if ((named != target and re.fullmatch(r'(?:feature|capability|option|behaviou?r)s?', named))
+            or re.search(r'\b(?:it|them|this|these|those)\b', named)):
+        return 'unresolved'
+    return None
+
+
+def narrative_condition(sentence, antecedent):
+    """Classify an adjacent prerequisite, independently of its clause order."""
+    sentence = sentence.rstrip('.!')
+    if purpose := PURPOSE_FIRST.match(sentence):
+        return condition_target(purpose[1], antecedent) if CLAIM_CONDITION.search(purpose[2]) else None
+    if (purpose := PURPOSE_LAST.match(sentence)) and CLAIM_CONDITION.search(purpose[1]):
+        return condition_target(purpose[2], antecedent)
+    if audience := ONLY_AUDIENCE.match(sentence) or ONLY_WHEN.match(sentence):
+        return condition_target(audience[1], antecedent)
+    if (direct := DIRECT_CONDITION.match(sentence)) and CLAIM_CONDITION.search(direct[2]):
+        return condition_target(direct[1], antecedent)
+    return None
 
 
 def narrative_claims(symbol, kind, source):
@@ -772,20 +799,20 @@ def narrative_claims(symbol, kind, source):
         changed = match and NARRATIVE_PREDICATE.match(sentence, match.end())
         documented_option = (symbol, kind) == ('mcp', 'feature') and re.match(
             r'Set the ' + subject + r' to expose read-only tools\b', sentence, re.IGNORECASE)
-        if (statement and claim and not named and not source[claim[1]:span.start()].strip()
-                and not changed and (NARRATIVE_CONTINUATION.match(sentence)
-                                     or narrative_condition(sentence, subject, antecedent))):
-            # Include only directly attached usage/exception text, not an unrelated
-            # sentence that happened to share this paragraph or physical line.
-            claim = claim[0], span.end()
-            continue
+        if statement and claim and not named and not changed and not source[claim[1]:span.start()].strip():
+            condition = narrative_condition(sentence, antecedent)
+            if condition or NARRATIVE_CONTINUATION.match(sentence):
+                # Keep the actual source span even when the condition cannot safely
+                # support advice. Neighbouring prose is not part of this change.
+                claim = claim[0], span.end(), claim[2] or condition == 'unresolved'
+                continue
         if claim:
             yield claim
         if statement and (changed or documented_option):
             left = span.start()
             if kind in ('action', 'unverified-action') and left and source[left - 1:left] == '`':
                 left -= 1  # Include the opening delimiter hidden for subject matching.
-            claim = left, span.end()
+            claim = left, span.end(), False
             antecedent = sentence
         else:
             claim = None
@@ -795,11 +822,12 @@ def narrative_claims(symbol, kind, source):
 
 def narrative_candidates(doc, start, lines, symbol, kind):
     source = '\n'.join(lines)
-    for left, right in narrative_claims(symbol, kind, source):
+    for left, right, unresolved in narrative_claims(symbol, kind, source):
         first = start + source.count('\n', 0, left)
         passage = source[left:right].split('\n')
         require(len(passage) <= 8, 'Narrative claim exceeded the citation budget; read the complete official notes')
-        yield doc, first, first + len(passage) - 1, '', passage, symbol, kind
+        evidence_kind = 'unresolved-narrative' if unresolved or not public_excerpt(passage) else kind
+        yield doc, first, first + len(passage) - 1, '', passage, symbol, evidence_kind
 
 
 def candidate_evidence(config, chunks):
@@ -850,6 +878,8 @@ def is_breaking(candidate):
 
 def allowed_dispositions(candidate):
     kind = candidate[-1]
+    if kind == 'unresolved-narrative':
+        return {'unknown'}
     if kind == 'feature':
         return {'optional', 'none', 'unknown'}
     if kind == 'custom':
@@ -963,6 +993,8 @@ def model_findings(generate, config, chunks):
             'For a details-panel change, start the excerpt at line 1 unless selecting a specific action, '
             'migration or rollback passage; the report also cites the full entry with its continuations. '
             'For ordinary narrative, each candidate is one screened claim; cite all its offered lines. '
+            'An unresolved-narrative candidate has an unclear prerequisite or cannot be quoted safely; '
+            'select unknown, not trial advice. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
             'if the excerpt documents a downgrade limitation, after for a relevant behavior to smoke-test, optional '
@@ -1069,6 +1101,11 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
     pointer = ', '.join(links[:5])
     if len(links) > 5:
         pointer += f' and {len(links) - 5} more checked-in matches'
+    if kind == 'unresolved-narrative':
+        where = f'Repository references: {pointer}. ' if pointer else ''
+        return (where + 'A prerequisite or the supporting wording could not be verified from a safe, '
+                'attributable excerpt. Confirm the scope and exact requirements in the cited source before '
+                'deciding whether to test this change. No live setup was verified.')
     if disposition in MIGRATION_SIGNALS:
         where = f'Repository references: {pointer}. ' if pointer else ''
         verify = ('No live match was verified. Determine if the documented condition applies before upgrading. ')
@@ -1120,8 +1157,8 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
                     'the cited limitation before upgrading. Test a supported alternative and any dependent '
                     'automations on a test device. No receiver or live dependency was verified.')
         if rf_effect == 'addition':
-            return (where + 'If you have suitable ESPHome receiver hardware and a compatible remote or sensor, '
-                    'try receiving a known signal on a test device and check that Home Assistant sees it. '
+            return (where + 'If your ESPHome hardware meets the documented receiver prerequisites and you have a '
+                    'compatible remote or sensor, try receiving a known signal on a test device and check that Home Assistant sees it. '
                     'No compatible radio hardware or live device was verified.')
         return (where + 'Verify what changed for your receiver and device versions before deciding whether to '
                 'test or migrate. No receiver or live dependency was verified.')
@@ -1180,7 +1217,7 @@ def render(packet, sha, config, chunks):
     none = 0
     for ref, disposition, first, last in findings:
         candidate = candidates[ref - 1]
-        rf_effect = esphome_rf_effect(candidate)
+        rf_effect = esphome_rf_effect(candidate) if candidate[-1] != 'unresolved-narrative' else None
         if rf_effect == 'removal':
             disposition, first, last = 'before', 1, len(candidate[4])
         elif rf_effect == 'uncertain':

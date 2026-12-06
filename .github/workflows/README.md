@@ -132,8 +132,12 @@ Outside these structured sections, the screen offers only bounded statements
 of changed behavior for the named subject. Code examples, quotes, headings, and
 incidental mentions do not establish relevance. Gemini must cite the complete
 offered passage, including directly attached prerequisites or exceptions that
-the screen can attribute to the claim. The renderer quotes that same passage,
-not neighboring text. A documented ESPHome radio receiver loss remains a
+the screen can attribute to the claim, whether the text states the requirement
+first or starts by explaining what it applies to. The renderer quotes that same
+passage, not neighboring text. If a prerequisite's target is ambiguous or the
+complete wording cannot be safely quoted, that item links to the source for a
+manual check without suggesting a trial; other findings remain visible.
+A documented ESPHome radio receiver loss remains a
 conditional pre-upgrade check, not an optional feature or a no-action finding;
 the repository does not establish which hardware is in use. The issue links
 the full notes for manual review of highlights the screen could not assess;

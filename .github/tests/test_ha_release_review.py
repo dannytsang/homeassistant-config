@@ -536,6 +536,88 @@ script sample:
         self.assertNotIn('camera requires', report)
         self.assertNotIn('quoted example', report)
 
+    def test_narrative_prerequisite_target_survives_offer_and_render(self):
+        cases = (
+            ('energy', 'The Energy dashboard now adds a sample comparison view.',
+             'To enable it, you must be an administrator.', 'optional'),
+            ('energy', 'The Energy dashboard now adds a sample comparison view.',
+             'In order to open the sample comparison view, administrator access is required.', 'optional'),
+            ('energy', 'The Energy dashboard now adds a sample comparison view.',
+             'Administrator access is required to enable it.', 'optional'),
+            ('energy', 'The Energy dashboard now adds a sample comparison view.',
+             'You can only enable it if you have administrator access.', 'optional'),
+            ('esphome', 'ESPHome devices can now receive radio-frequency signals.',
+             'To receive them, you must use a second-generation receiver.', 'optional'),
+            ('esphome', 'ESPHome devices can now receive radio-frequency signals.',
+             'To receive those signals, a second-generation receiver is necessary.', 'optional'),
+            ('energy', 'The Energy dashboard now compares solar and battery views.',
+             'To enable one of them, access is restricted to administrators.', 'unknown'),
+            ('energy', 'The Energy dashboard now compares solar and battery views.',
+             'To enable this feature, administrator access is required.', 'unknown'),
+        )
+        for symbol, claim, condition, disposition in cases:
+            with self.subTest(condition=condition):
+                other = 'To use the unrelated weather tile, an account is required.'
+                notes = NOTES.replace('## Backward-incompatible changes',
+                    f'{claim}\n{condition}\n{other}\n> To use it, you must ask a guest.\n\n'
+                    'The Energy dashboard now adds a meter view.\n\n## Backward-incompatible changes')
+                raw = lambda path: notes if '/_posts/' in path else LOG
+                config = r.Inventory(['esphome'])
+
+                def provider(payload):
+                    evidence = prompt(payload)
+                    item, = [row for row in evidence if row['symbol'] == symbol and row['lines'][0] == claim]
+                    self.assertEqual(item['lines'], [claim, condition])
+                    if disposition == 'unknown':
+                        self.assertEqual(item['allowed'], ['unknown'])
+                    rows = []
+                    for offered in evidence:
+                        if offered == item or 'meter view' in offered['lines'][0]:
+                            choice = disposition if offered == item else 'optional'
+                            rows.append([offered['ref'], choice, 1, len(offered['lines'])])
+                        else:
+                            rows.append([offered['ref'], 'none', 0, 0])
+                    return reply(rows)
+
+                packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
+                report = r.render(packet, SHA, config, chunks)[1]
+                row = report.split(claim, 1)[1].split('\n', 2)
+                self.assertIn(condition, row[0])
+                self.assertNotIn(other, report)
+                self.assertNotIn('ask a guest', report)
+                self.assertIn('now adds a meter view', report)
+                if disposition == 'unknown':
+                    self.assertIn('could not be verified', row[1])
+                    self.assertNotIn('try ', row[1])
+                elif symbol == 'esphome':
+                    self.assertIn('documented receiver prerequisites', row[1])
+                    self.assertIn('try receiving a known signal', row[1])
+
+    def test_unsafe_narrative_qualifier_requires_manual_check_without_trial_advice(self):
+        claim = 'ESPHome devices can now receive radio-frequency signals.'
+        condition = 'To receive them, you must use a receiver whose supported models are ' + 'listed ' * 150 + '.'
+        notes = NOTES.replace('## Backward-incompatible changes',
+            f'{claim}\n{condition}\n\n## Backward-incompatible changes')
+        config = r.Inventory(['esphome'])
+
+        def provider(payload):
+            result = []
+            for item in prompt(payload):
+                if item['lines'][0] == claim:
+                    self.assertEqual([claim, condition], item['lines'])
+                    self.assertEqual(['unknown'], item['allowed'])
+                    result.append([item['ref'], 'unknown', 1, len(item['lines'])])
+                else:
+                    result.append([item['ref'], 'none', 0, 0])
+            return reply(result)
+
+        raw = lambda path: notes if '/_posts/' in path else LOG
+        packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
+        body = r.render(packet, SHA, config, chunks)[1]
+        self.assertRegex(body, r'\*\*`esphome`\*\* — .*#L\d+-L\d+\).*no safe short excerpt')
+        self.assertIn('Confirm the scope and exact requirements in the cited source', body)
+        self.assertNotIn('try receiving a known signal', body)
+
     def test_esphome_rf_recommendation_follows_change_polarity(self):
         cases = (
             ('can now receive radio frequency signals from compatible remotes', 'optional',
