@@ -254,21 +254,93 @@ class UpgradeBrief(unittest.TestCase):
         self.assertEqual(rows, [[1, 'after', 1, 1]])
 
     def test_config_projection_ignores_arbitrary_stems_secrets_and_literal_yaml_examples(self):
+        package = ('x: |\n  action: delete.files_in_folder\n  - action: mqtt.publish\n'
+                   'automation:\n  - actions:\n      - action: "mqtt.publish"\n        data: {topic: PRIVATE}')
         files = {'configuration.yaml': 'mqtt:\n  password: PRIVATE\n',
                  '.github/ci/external-integrations.json': '{"integrations":[{"domain":"openid","repository":"a/b"}]}',
-                 'packages/integrations/sonoff.yaml': 'x: |\n  action: delete.files_in_folder\n  - action: mqtt.publish\ny:\n  - action: "mqtt.publish"\n    topic: PRIVATE',
+                 'packages/integrations/sonoff.yaml': package,
                  'packages/integrations/private_marker.yaml': '  - action: not_public.secret\n'}
         def git(*args):
             return '\0'.join(name for name in files if name.startswith('packages/')) if args[0] == 'ls-tree' else files[args[-1].split(':', 1)[1]]
         with patch.object(r, 'git', side_effect=git):
             config = r.inventory(SHA)
             self.assertEqual(config.names, ['mqtt', 'openid', 'sonoff'])
-            self.assertEqual(config.facts['mqtt.publish'], [('packages/integrations/sonoff.yaml', 5)])
+            self.assertEqual(config.facts['mqtt.publish'], [('packages/integrations/sonoff.yaml', 6)])
             self.assertNotIn('delete.files_in_folder', config.facts)
             files['.github/ci/external-integrations.json'] = '{"integrations":[{"domain":"PRIVATE","repository":"a/b"}]}'
             with self.assertRaisesRegex(r.Closed, 'privacy review'):
                 r.inventory(SHA)
         self.assertNotIn('PRIVATE', repr(config.facts))
+
+    def test_action_projection_requires_yaml_structure_and_an_action_position(self):
+        package = '''automation:
+  - alias: "A quoted example
+      action: mqtt.publish
+      end"
+    actions:
+      - variables:
+          action: mqtt.publish
+          example: >-
+            service: mqtt.publish
+      - choose:
+          - conditions: []
+            sequence:
+              - service: mqtt.publish
+        default: [{action: mqtt.publish, data: {payload: !secret private}}]
+      - action: !secret private
+script sample:
+  lamp:
+    sequence:
+      - parallel:
+          - action: mqtt.publish
+'''
+        self.assertEqual(list(r.action_facts(package)), [('mqtt.publish', n) for n in (13, 14, 20)])
+
+    def test_malformed_yaml_does_not_contribute_partial_facts(self):
+        with self.assertRaisesRegex(r.Closed, 'Configuration YAML') as caught:
+            list(r.action_facts('automation: [{actions: [{action: mqtt.publish}]}]\nprivate_value: [\n'))
+        self.assertNotIn('private_value', str(caught.exception))
+
+    def test_none_keeps_known_breaking_action_as_linked_conditional_check(self):
+        def all_none(payload):
+            return reply([[row['ref'], 'none', 0, 0] for row in prompt(payload)])
+        packet, chunks = analyse(provider=all_none)
+        body = r.render(packet, SHA, CONF, chunks)[1]
+        for expected in ('Check before upgrading', 'retained messages with an empty payload', 'nonempty payload',
+                         '#L8-L9', 'owntracks.yaml#L12', 'Check `retain` and `payload`', 'No action indicated for 2 of 3'):
+            self.assertIn(expected, body)
+
+    def test_none_keeps_explicit_breaking_action_from_exact_patch(self):
+        def api(path):
+            data = public_api(path)
+            if path.endswith('/' + PATCH):
+                return {**data, 'body': '- Breaking change: `mqtt.publish` no longer accepts empty retained payloads ([#123458])'}
+            return data
+        def provider(payload):
+            return reply([[row['ref'], 'none', 0, 0] for row in prompt(payload)])
+        packet, chunks = r.analyse(api, source, provider, SHA, PATCH, CONF)
+        body = r.render(packet, SHA, CONF, chunks)[1]
+        self.assertIn('Check before upgrading', body)
+        self.assertIn('empty retained payloads', body)
+        self.assertIn('/releases/tag/' + PATCH, body)
+        self.assertIn('/core/pull/123458', body)
+        self.assertIn('No action indicated for 0 of 1', body)
+
+    def test_unrelated_line_cannot_support_mqtt_in_a_mixed_notes_section(self):
+        for separator in ('\n', '\n\n'):
+            text = ('## Mixed changes\nMQTT discovery has a new reconnect interval.' + separator
+                    + 'Delete stale sensor icon in the weather tile.')
+            chunks = [('notes', 101, 100 + len(text.splitlines()), text)]
+            candidates = r.candidate_evidence(CONF, chunks)
+            self.assertEqual([candidate[-2] for candidate in candidates], ['mqtt'])
+            lines = candidates[0][4]
+            mqtt_line = next(n for n, line in enumerate(lines, 1) if 'MQTT discovery' in line)
+            self.assertEqual(r.validate_findings([[1, 'after', mqtt_line, mqtt_line]], candidates),
+                             [[1, 'after', mqtt_line, mqtt_line]])
+            for number, line in enumerate(lines, 1):
+                if 'weather tile' in line:
+                    with self.assertRaisesRegex(r.Closed, 'excerpt does not name'):
+                        r.validate_findings([[1, 'after', number, number]], candidates)
 
     def test_issue_body_limit_does_not_truncate(self):
         packet, chunks = analyse()
@@ -312,6 +384,35 @@ class UpgradeBrief(unittest.TestCase):
 
 
 class IssuePublishing(unittest.TestCase):
+    def test_partial_issue_rows_prevent_create_even_when_the_page_is_readable(self):
+        packet, _ = analyse(PATCH)
+        existing = issue(83)
+        for row in (None, {}, {'number': 83, 'body': None},
+                    {key: value for key, value in existing.items() if key != 'body'},
+                    {**existing, 'body': 123}, {**existing, 'pull_request': None},
+                    {**existing, 'pull_request': {'url': '/unverified'}}, {**existing, 'number': None}):
+            api = IssueAPI(existing)
+            def listing(path, **kwargs):
+                return [row] if path.startswith(ISSUES + '?') else api(path, **kwargs)
+            with self.subTest(row=row):
+                with self.assertRaisesRegex(r.Closed, 'Issue inventory'):
+                    r.publish(listing, packet, SHA, CONF, raw=source)
+                self.assertEqual(api.writes, [])
+
+    def test_explicit_null_issue_body_is_not_a_match(self):
+        packet, _ = analyse(PATCH)
+        api = IssueAPI({**issue(83), 'body': None})
+        self.assertEqual(r.publish(api, packet, SHA, CONF, raw=source), 84)
+        self.assertEqual(len(api.writes), 1)
+        self.assertIsNone(api.rows[83]['body'])
+
+    def test_verified_pull_request_is_not_an_issue_match(self):
+        packet, _ = analyse(PATCH)
+        pull = {**issue(83), 'pull_request': {'url': f'{r.GITHUB}/repos/{r.REPO}/pulls/83'}}
+        api = IssueAPI(pull)
+        self.assertEqual(r.publish(api, packet, SHA, CONF, raw=source), 84)
+        self.assertEqual(api.rows[83], pull)
+
     def test_repeat_closed_exact_patch_refreshes_its_body_without_reopening(self):
         legacy = r.marker(PATCH) + '\n\nLegacy report and user text.'
         api = IssueAPI(issue(81, body=legacy), issue(82, '2026.12.10', state='open'), issue(83, MONTH))

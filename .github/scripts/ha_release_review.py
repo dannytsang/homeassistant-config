@@ -14,6 +14,9 @@ import sys
 import urllib.error
 import urllib.request
 
+import yaml
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
 REPO = 'dannytsang/homeassistant-config'
 CORE = '/repos/home-assistant/core/releases'
 SITE = 'home-assistant/home-assistant.io'
@@ -378,21 +381,57 @@ class Inventory:
         self.external = frozenset(external)
 
 
+YAML_TAG = 'tag:yaml.org,2002:'
+
+
+def yaml_map(node):
+    if not isinstance(node, MappingNode) or node.tag != YAML_TAG + 'map':
+        return {}
+    pairs = [(key.value, value) for key, value in node.value
+             if isinstance(key, ScalarNode) and key.tag == YAML_TAG + 'str']
+    result = dict(pairs)
+    return result if len(pairs) == len(result) else {}
+
+
+def yaml_items(node):
+    if isinstance(node, SequenceNode) and node.tag == YAML_TAG + 'seq':
+        return node.value
+    return (node,)  # Some HA sequence fields also accept a single mapping.
+
+
 def action_facts(text):
-    symbols = '|'.join(map(re.escape, ACTION_FIELDS))
-    scalar_indent = None
-    for number, line in enumerate(text.splitlines(), 1):
-        if not line.strip() or line.lstrip().startswith('#'):
+    # Compose only: retain source marks, never construct objects or resolve HA tags/includes.
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, RecursionError):
+        raise Closed('Configuration YAML could not be parsed for action evidence') from None
+    pending = []
+    for key, node in yaml_map(root).items():
+        if key.split(' ', 1)[0] == 'automation':
+            for item in yaml_items(node):
+                fields = yaml_map(item)
+                pending.extend(fields[key] for key in ('action', 'actions') if key in fields)
+        elif key.split(' ', 1)[0] == 'script':
+            pending.extend(yaml_map(script).get('sequence') for script in yaml_map(node).values())
+    facts, seen = set(), set()
+    while pending:
+        node = pending.pop()
+        if node in seen:
             continue
-        indent = len(line) - len(line.lstrip(' '))
-        if scalar_indent is not None and indent > scalar_indent:
-            continue
-        scalar_indent = None
-        if re.search(r'(?:^ *- +|: +)[|>][1-9+-]{0,2} *(?:#.*)?$', line):
-            scalar_indent = indent + (2 if re.match(r' *- +\S+:', line) else 0)
-            continue
-        if match := re.fullmatch(rf' +(?:- +)?(?:action|service): +([\'"]?)({symbols})\1 *(?:#.*)?', line):
-            yield match[2], number
+        seen.add(node)  # Aliases can share or recursively reference nodes.
+        for item in yaml_items(node):
+            fields = yaml_map(item)
+            calls = [fields[key] for key in ('action', 'service') if key in fields]
+            if len(calls) == 1:
+                call = calls[0]
+                if (isinstance(call, ScalarNode) and call.tag == YAML_TAG + 'str'
+                        and call.style not in ('|', '>') and call.start_mark.line == call.end_mark.line
+                        and call.value in ACTION_FIELDS):
+                    facts.add((call.value, call.start_mark.line + 1))
+            pending.extend(fields[key] for key in ('sequence', 'parallel', 'then', 'else', 'default') if key in fields)
+            pending.append(yaml_map(fields.get('repeat')).get('sequence'))
+            pending.extend(yaml_map(choice).get('sequence') for choice in yaml_items(fields.get('choose')))
+    yield from sorted(facts, key=lambda fact: (fact[1], fact[0]))
 
 
 def inventory(sha):
@@ -475,8 +514,17 @@ def duplicate(api, tag):
         rows = api(f'/repos/{REPO}/issues?state=all&per_page=100&page={page}')
         require(isinstance(rows, list) and len(rows) <= 100, 'Issue inventory was not readable')
         for row in rows:
-            if (not isinstance(row, dict) or 'pull_request' in row or not isinstance(row.get('body'), str)
-                    or marker(tag) not in row['body'].splitlines()):
+            require(isinstance(row, dict) and integer(row.get('number'))
+                    and row.get('state') in ('open', 'closed') and isinstance(row.get('title'), str),
+                    'Issue inventory row was not readable')
+            if 'pull_request' in row:
+                require(isinstance(row['pull_request'], dict)
+                        and row['pull_request'].get('url') == f'{GITHUB}/repos/{REPO}/pulls/{row["number"]}',
+                        'Issue inventory pull request row was not readable')
+                continue
+            require('body' in row and (row['body'] is None or isinstance(row['body'], str)),
+                    'Issue inventory body was not readable')
+            if row['body'] is None or marker(tag) not in row['body'].splitlines():
                 continue
             user = row.get('user')
             author = user.get('id') if isinstance(user, dict) else None
@@ -491,6 +539,18 @@ def duplicate(api, tag):
 
 def as_inventory(config):
     return config if isinstance(config, Inventory) else Inventory(config)
+
+
+def prose_units(lines, start):
+    """Keep continuations with their paragraph/list item, not the whole section."""
+    first = 0
+    for i, line in enumerate(lines):
+        if not line.strip() or re.match(r'^(?:[-*+] |\d+[.)] )', line):
+            if i > first:
+                yield start + first, start + i - 1, lines[first:i]
+            first = i if line.strip() else i + 1
+    if first < len(lines):
+        yield start + first, start + len(lines) - 1, lines[first:]
 
 
 def release_units(chunks):
@@ -518,12 +578,25 @@ def release_units(chunks):
                 lines = panel[1].splitlines()
                 yield doc, first, first + len(lines) - 1, heading + '\n' + panel[0].splitlines()[0], lines
         else:
-            lines = text.split('\n')
-            yield doc, start, end, heading, lines
+            for first, last, lines in prose_units(text.split('\n'), start):
+                yield doc, first, last, heading, lines
 
 
 def mentions(symbol, text):
     return bool(re.search(r'(?<![\w.])' + re.escape(symbol) + r'(?!\w|\.\w)', text, re.IGNORECASE))
+
+
+def without_link_targets(text):
+    return re.sub(r'\]\([^)]*\)|https?://\S+', '', text)
+
+
+def domain_named(name, text, *, group=''):
+    terms = (name, name.replace('_', ' '), *ALIASES.get(name, ()))
+    if group:
+        return group.casefold() in {term.casefold() for term in terms}
+    free_terms = (() if name == 'homeassistant' else ALIASES.get(name, ())) if name in AMBIGUOUS else terms
+    return (any(mentions(term, text) for term in free_terms)
+            or bool(re.search(rf'(?im)\{{% details ["\']?{name}["\']? %\}}|\b{name} integration\b', text)))
 
 
 def candidate_evidence(config, chunks):
@@ -533,20 +606,12 @@ def candidate_evidence(config, chunks):
     for doc, start, end, heading, lines in release_units(chunks):
         text = '\n'.join(lines)
         # Remove link destinations before matching domains; paths and incidental references are not subjects.
-        scope = re.sub(r'\]\([^)]*\)|https?://\S+', '', heading + '\n' + text)
+        scope = without_link_targets(heading + '\n' + text)
         exact = {symbol for symbol in ACTION_FIELDS if mentions(symbol, scope)}
         covered = {symbol.split('.')[0] for symbol in exact}
         symbols = [(symbol, 'action' if symbol in config.facts else 'unverified-action') for symbol in sorted(exact)]
         for name in sorted(public_domains - covered):
-            terms = (name, name.replace('_', ' '), *ALIASES.get(name, ()))
-            if doc == 'changes' and heading:
-                named = heading.casefold() in {term.casefold() for term in terms}
-            else:
-                free_terms = (() if name == 'homeassistant' else ALIASES.get(name, ())) if name in AMBIGUOUS else terms
-                named = any(mentions(term, scope) for term in free_terms)
-                if not named and name in AMBIGUOUS:
-                    named = bool(re.search(rf'(?im)\{{% details ["\']?{name}["\']? %\}}|\b{name} integration\b', scope))
-            if named:
+            if domain_named(name, scope, group=heading if doc == 'changes' else ''):
                 kind = 'custom' if name in config.external else 'repo-hint'
                 symbols.append((name, kind))
         symbols.extend((feature, 'feature') for feature, pattern in FEATURES.items()
@@ -562,8 +627,16 @@ def candidate_evidence(config, chunks):
     return candidates
 
 
+def is_breaking(candidate):
+    doc, _, _, heading, lines, _, _ = candidate
+    if doc == 'notes':
+        return bool(re.match(BREAKING_HEADING + r'\n', heading))
+    # Exact patch entries have no website breaking panel, so require an explicit label.
+    return bool(doc == 'patch' and re.match(r'(?i)^[-*] Breaking(?: change)?:', lines[0]))
+
+
 def allowed_dispositions(candidate):
-    doc, heading, kind = candidate[0], candidate[3], candidate[-1]
+    kind = candidate[-1]
     if kind == 'feature':
         return {'optional', 'none', 'unknown'}
     if kind == 'custom':
@@ -572,11 +645,25 @@ def allowed_dispositions(candidate):
         return {'custom', 'unknown'}
     if kind == 'unverified-action':
         return {'none', 'unknown'}
-    if doc == 'notes' and re.match(BREAKING_HEADING + r'\n', heading):
+    if is_breaking(candidate):
         choices = {'unknown', 'none'} if kind == 'unmapped' else {'before', 'after', 'unknown', 'none'}
         return choices | {choice for choice, pattern in MIGRATION_SIGNALS.items()
                           if re.search(pattern, '\n'.join(candidate[4]), re.IGNORECASE)}
     return {'after', 'optional', 'none', 'unknown'}
+
+
+def breaking_action_excerpt(candidate):
+    """A model dismissal cannot erase an explicit breaking change to a known action."""
+    _, start, _, _, lines, symbol, kind = candidate
+    if kind != 'action' or not is_breaking(candidate):
+        return None
+    for first, last, paragraph in prose_units(lines, start):
+        for offset, line in enumerate(paragraph):
+            if mentions(symbol, without_link_targets(line)):
+                # Include surrounding text of this change, but never quote an adjacent paragraph.
+                context_start = first + max(0, offset - 2)
+                return context_start - start + 1, min(last, context_start + 7) - start + 1
+    return None
 
 
 MIGRATION_SIGNALS = {'migration': r'\bmigrat\w*\b|\breplace\b|\brenam\w*\b',
@@ -603,13 +690,21 @@ def validate_findings(rows, candidates):
             require(integer(first, len(lines)) and integer(last, len(lines)) and first <= last
                     and last - first < 8 and any(line.strip() for line in lines[first - 1:last]),
                     err + 'excerpt is outside the candidate or empty')
-            excerpt = '\n'.join(lines[first - 1:last])
+            excerpt = without_link_targets('\n'.join(lines[first - 1:last]))
             if disposition in MIGRATION_SIGNALS:
                 require(re.search(MIGRATION_SIGNALS[disposition], excerpt, re.IGNORECASE),
                         err + 'excerpt does not document that concern')
             # For explicit action assertions, the selected source excerpt must actually name it.
             require(candidate[-1] not in ('action', 'unverified-action')
                     or mentions(candidate[-2], excerpt), err + 'excerpt does not name the action')
+            doc, heading, symbol, kind = candidate[0], candidate[3], candidate[-2], candidate[-1]
+            if kind in ('repo-hint', 'custom'):
+                # An official changelog group or explicitly titled details panel can supply scope.
+                # A mention elsewhere in an ordinary section cannot lend scope to the selected lines.
+                panel = heading.partition('\n')[2]
+                require(domain_named(symbol, excerpt, group=heading if doc == 'changes' else '')
+                        or (panel and domain_named(symbol, without_link_targets(panel))),
+                        err + 'excerpt does not name the integration or have explicit source scope')
             if disposition == 'optional' and candidate[-1] == 'feature':
                 require(re.search(FEATURES[candidate[-2]], excerpt, re.IGNORECASE)
                         and any(line.strip() and not line.lstrip().startswith('#') for line in lines[first - 1:last]),
@@ -642,14 +737,16 @@ def model_findings(generate, config, chunks):
             'No tools, links, outside claims, or inferred live settings. For every offered candidate return '
             'exactly one [ref, disposition, first_line, last_line]; no prose. Cite the contiguous 1-based '
             'line range (up to eight lines) containing the actual change, its triggering condition, and any '
-            'exception or migration advice. For an action the excerpt must name its exact symbol. '
+            'exception or migration advice. For an action the excerpt must name its exact symbol. For an integration, '
+            'name it in the excerpt unless its official changelog group or details panel identifies it. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
             'if the excerpt documents a downgrade limitation, after for a relevant behavior to smoke-test, optional '
             'for a useful new capability, custom for an explicit custom-component concern, unknown when '
             'applicability or the source is inconclusive, and none (coordinates 0,0) for incidental mentions '
             'or no useful action. A repo hint is not a confirmed config entry; an action declaration does '
-            'not expose values; a custom domain only proves the CI manifest lists it. Do not omit any ref.'
+            'not expose values: a documented breaking change naming a declared action still needs a conditional '
+            'check. A custom domain only proves the CI manifest lists it. Do not omit any ref.'
         )}]},
         'contents': [{'role': 'user', 'parts': [{'text': json.dumps({'evidence': annotated}, ensure_ascii=False)}]}],
         'generationConfig': {'responseMimeType': 'application/json', 'responseJsonSchema': schema,
@@ -806,10 +903,16 @@ def render(packet, sha, config, chunks):
     candidates = candidate_evidence(config, chunks)
     findings = validate_findings(packet['findings'], candidates)
     grouped = {kind: [] for kind in DISPOSITIONS if kind != 'none'}
+    none = 0
     for ref, disposition, first, last in findings:
+        candidate = candidates[ref - 1]
         if disposition == 'none':
-            continue
-        doc, start, _, heading, source, symbol, kind = candidates[ref - 1]
+            fallback = breaking_action_excerpt(candidate)
+            if fallback is None:
+                none += 1
+                continue
+            disposition, (first, last) = 'before', fallback
+        doc, start, _, heading, source, symbol, kind = candidate
         require((doc == 'patch') == patch, 'Candidate source does not belong to the exact release')
         excerpt = public_excerpt(source[first - 1:last])
         if not excerpt:
@@ -834,7 +937,6 @@ def render(packet, sha, config, chunks):
     for disposition, rows in grouped.items():
         if rows:
             lines.extend(['', f'### {DISPOSITIONS[disposition]}', '', *rows])
-    none = sum(row[1] == 'none' for row in findings)
     lines.extend(['', f'### {DISPOSITIONS["none"]}', '',
                   f'No action indicated for {none} of {len(candidates)} screened candidates. '
                   'This does not establish compatibility or prove that an unlisted integration is absent.'])

@@ -116,15 +116,18 @@ The [release review workflow](ha-release-review.yml) screens the official Core
 release for the exact `YYYY.M.P` tag. Base releases use pinned monthly notes and
 changelog sections; patch reviews use their own Core release notes, not the
 monthly release or later patches. The issue links the release passages and any
-relevant checked-in evidence. A checked-in action reference does not establish
-its effective inputs or live use, and the external integration manifest is a CI
-inventory, not a list of HACS installations.
+relevant checked-in evidence. Action references must be literal calls in parsed
+package automation or script action sequences, not examples in strings. They do
+not establish effective inputs or live use, and the external integration
+manifest is a CI inventory, not a list of HACS installations.
 
 Gemini gets public release text and allowlisted Home Assistant schema/domain
 identifiers with evidence types. It does not get configuration paths, contents,
 values, device/entity names, or live state. It selects a disposition and source
 lines for each screened candidate. The script validates all references, quotes
 the public source as text, and renders conditional checks and optional trials.
+An official breaking-change entry that names a verified action remains a linked
+pre-upgrade check even if Gemini returns no action.
 Malformed, incomplete, over-budget or drifting evidence stops publication
 rather than producing a truncated review. The screen cannot prove absence or
 compatibility; dynamic actions, UI-only entries and live behavior need manual checks.
@@ -136,11 +139,13 @@ and updates only the generated body block. Unchanged content is a no-op. Legacy
 body text is retained and the first new brief is appended; comments, title and
 open/closed state are not modified. Put notes in comments or outside the
 generated block. Ambiguous identity, a concurrently observed change or an
-edited generated block stops publication. Avoid editing the issue body while
+edited generated block stops publication, as does an issue listing with missing
+or malformed body data. Avoid editing the issue body while
 the publisher runs: GitHub provides no atomic compare-and-swap for issue bodies.
 
-For an authorised local preview, supply `GEMINI_API_KEY` via the approved secret
-environment, then run from the repository (read-only `GH_TOKEN` is optional):
+For an authorised local preview, use a Python environment with `PyYAML==6.0.3`
+installed, supply `GEMINI_API_KEY` via the approved secret environment, then run
+from the repository (read-only `GH_TOKEN` is optional):
 
 ```sh
 GITHUB_SHA="$(git rev-parse origin/main)" REQUESTED_RELEASE=2026.12.0 \

@@ -33,13 +33,17 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Install the pinned YAML parser
+        run: |
+          python3 -m venv --without-pip "$RUNNER_TEMP/ha-release-review"
+          pip3 --python "$RUNNER_TEMP/ha-release-review/bin/python" install --only-binary=:all: --no-deps PyYAML==6.0.3
       - name: Prepare and validate advisory review
         id: review
         env:
           GH_TOKEN: ${{ github.token }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REQUESTED_RELEASE: ${{ inputs.release }}
-        run: python3 -B .github/scripts/ha_release_review.py analyse
+        run: '"$RUNNER_TEMP/ha-release-review/bin/python" -B .github/scripts/ha_release_review.py analyse'
 
   publish:
     needs: analyse
@@ -54,8 +58,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Install the pinned YAML parser
+        run: |
+          python3 -m venv --without-pip "$RUNNER_TEMP/ha-release-review"
+          pip3 --python "$RUNNER_TEMP/ha-release-review/bin/python" install --only-binary=:all: --no-deps PyYAML==6.0.3
       - name: Validate and create or refresh exact-version issue
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEW_PACKET: ${{ needs.analyse.outputs.packet }}
-        run: python3 -B .github/scripts/ha_release_review.py publish
+        run: '"$RUNNER_TEMP/ha-release-review/bin/python" -B .github/scripts/ha_release_review.py publish'
