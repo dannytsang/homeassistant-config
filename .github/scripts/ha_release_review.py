@@ -596,9 +596,44 @@ def panel_changes(lines, start):
             last = i
 
 
+def narrative_blocks(text, fence, html_end):
+    """Mask non-prose blocks before trimming whitespace; retain their line positions."""
+    prose = []
+    quoted = False
+    for line in text.split('\n'):
+        stripped = line.lstrip()
+        unbulleted = re.sub(r'^ {0,3}(?:[-*+] |\d+[.)] )', '', line, count=1)
+        marker = CODE_FENCE.match(line if fence else unbulleted)
+        content = ''
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ''
+        elif html_end or stripped.startswith('<!--'):
+            html_end = html_end or '-->'
+            if html_end in stripped.casefold():
+                html_end = ''
+        elif html_block := re.match(r'<(pre|blockquote|script|style|textarea)(?:\s|>)', stripped, re.IGNORECASE):
+            html_end = f'</{html_block[1].casefold()}>'
+            if html_end in stripped.casefold():
+                html_end = ''
+        elif unbulleted.lstrip().startswith('>') or (quoted and stripped):
+            # Markdown permits a lazy continuation without another `>`.
+            quoted = True
+        elif marker:
+            fence = marker[1]
+        else:
+            quoted = False
+            if (stripped and not line.expandtabs(4).startswith('    ')
+                    and not stripped.startswith(('#', '<')) and not PANEL_METADATA.match(stripped)):
+                content = line
+        prose.append(content)
+    return prose, fence, html_end
+
+
 def release_units(chunks):
     group = ''
     fence = ''
+    html_end = ''
     for doc, start, end, text in chunks:
         if doc in ('changes', 'patch'):
             for number, line in enumerate(text.splitlines(), start):
@@ -615,28 +650,22 @@ def release_units(chunks):
             heading = text.splitlines()[0]
         else:
             heading = ''
-        panels = list(re.finditer(DETAILS, text, re.DOTALL))
+        prose, fence, html_end = narrative_blocks(text, fence, html_end)
+        panels = list(re.finditer(DETAILS, '\n'.join(prose), re.DOTALL))
+        if heading:
+            require(len(panels) == text.count('{% details '),
+                    'Breaking panel source boundaries could not be verified')
         if panels:
+            original = text.split('\n')
             for panel in panels:
-                first = start + text.count('\n', 0, panel.start(1))
+                first = panel.string.count('\n', 0, panel.start(1))
+                last = panel.string.count('\n', 0, panel.end(1))
                 context = heading + '\n' + panel[0].splitlines()[0]
-                changes = list(panel_changes(panel[1].splitlines(), first))
+                changes = list(panel_changes(original[first:last], start + first))
                 require(changes or not heading, 'Breaking panel contains no substantive change evidence')
                 for left, right, lines in changes:
                     yield doc, left, right, context, lines
         else:
-            prose = []
-            for line in text.split('\n'):
-                marker = CODE_FENCE.match(line)
-                if fence:
-                    if marker and marker[1].startswith(fence) and not marker[2].strip():
-                        fence = ''
-                    prose.append('')
-                elif marker:
-                    fence = marker[1]
-                    prose.append('')
-                else:
-                    prose.append(line)
             for first, last, lines in prose_units(prose, start):
                 yield doc, first, last, heading, lines
 
@@ -674,18 +703,21 @@ def subject_matches(name, text, *, title='', group=''):
 
 
 NARRATIVE_PREDICATE = re.compile(
-    r'\s+(?:now\s+(?!and\b)\w+|(?:can|will)\s+now\b|no longer\b|'
+    r'\s+(?:now\s+(?!and\b)\w+|(?:can|will)\s+now\s+\w+|no longer\s+\w+|'
     r'(?:has|have)\s+(?:an? new|changed|been (?:added|removed|renamed|updated|replaced))\b|'
     r'(?:adds?|changes?|drops?|introduces?|replaces?|removes?|renames?)\s+\S)', re.IGNORECASE)
-NARRATIVE_LABEL = re.compile(r'^\s*(?:[-+*]\s+)?\*\*\[([^\]]+)\]\*\*')
+NARRATIVE_LABEL = re.compile(r'^\s*(?:[-+*]\s+)?\*\*\[([^\]]+)\](?:\([^)]*\))?\*\*')
+NARRATIVE_SENTENCE = re.compile(r'\S.*?(?:[.!?](?=\s|$)|\Z)', re.DOTALL)
+NARRATIVE_INLINE = re.compile(
+    r'{% my config_energy(?:\s+[^%]*)? %}|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|'
+    r'"[^"\n]*"|“[^”\n]*”|\]\([^)]*\)|https?://\S+', re.DOTALL)
+NARRATIVE_CONTINUATION = re.compile(
+    r'^(?:It (?:lists|shows|displays|includes)\b|(?:Pick|Select|Choose)\s+[^.!?]*\b(?:each one|one of them)\b|'
+    r'(?:This (?:only )?applies|This only affects|This does not affect)\b)', re.IGNORECASE)
 
 
-def narrative_change(symbol, kind, lines):
-    """Conservative prose screen: a matched name must be the subject of a change.
-
-    Public prose is not a changelog entry. A name in a question, link, example,
-    or the object of a change to a different product does not establish scope.
-    """
+def narrative_claims(symbol, kind, source):
+    """Index attributable statements, not the surrounding paragraph or examples."""
     if kind == 'feature':
         subject = FEATURES[symbol]
     elif kind in ('action', 'unverified-action'):
@@ -693,33 +725,63 @@ def narrative_change(symbol, kind, lines):
     else:
         names = {symbol, symbol.replace('_', ' '), *ALIASES.get(symbol, ())}
         subject = (r'(?:' + '|'.join(map(re.escape, sorted(names))) + r')'
-                   r'(?: integration| discovery| action| callback)?')
+                   r'(?:\s+(?:integration|discovery|action|callback|devices?|entities))?')
 
-    prose = ' '.join(line.strip() for line in lines
-                     if not line.lstrip().startswith(('#', '>', '<', '```', '~~~'))
-                     and not PANEL_METADATA.match(line.strip()))
-    prose = re.sub(r'{% my config_energy(?:\s+[^%]*)? %}', 'Energy settings', prose)
-    prose = without_link_targets(prose)
-    prose = re.sub(r'"[^"\n]*"|“[^”\n]*”', ' ', prose)
+    def hide_inline(match):
+        # Permit only the exact action identifier as a code-formatted subject.
+        if match[0].startswith('{% my config_energy'):
+            return match[0]  # Normalize the official Energy settings label later.
+        if kind in ('action', 'unverified-action') and match[0] == f'`{symbol}`':
+            return f' {symbol} '
+        if match[0].startswith(']('):
+            return ']' + ' ' * (len(match[0]) - 1)
+        return re.sub(r'[^\n]', ' ', match[0])
+
+    # Preserve source offsets while recognising sentences; a quoted example or
+    # link target can neither supply a subject nor delimit a real sentence.
+    prose = NARRATIVE_INLINE.sub(hide_inline, source)
     label = ''
-    for sentence, punctuation in re.findall(r'(.*?)([.!?](?=\s|$)|$)', prose):
+    claim = None
+    for span in NARRATIVE_SENTENCE.finditer(prose):
         # Linked labels on integration highlights also scope their follow-up sentences.
+        sentence = span[0]
         if named := NARRATIVE_LABEL.match(sentence):
             label = named[1]
-        if label and (kind == 'feature'
-                      or not subject_matches(symbol.split('.')[0], '', group=label)):
-            continue
-        if punctuation == '?':
-            continue
-        sentence = re.sub(r'^\s*(?:[-+]\s+|\d+[.)]\s+)?', '', sentence)
-        sentence = re.sub(r'[*`\[\]]', '', sentence)
+        in_scope = not label or (kind != 'feature' and subject_matches(symbol.split('.')[0], '', group=label))
+        statement = in_scope and not sentence.endswith('?')
+        sentence = re.sub(r'{% my config_energy(?:\s+[^%]*)? %}', 'Energy settings', sentence)
+        sentence = re.sub(r'^\s*(?:[-+*]\s+|\d+[.)]\s+)?', '', sentence)
+        sentence = ' '.join(re.sub(r'[*\[\]]', '', sentence).split())
         match = re.match(r'(?:the\s+)?' + subject + r'(?=\s)', sentence, re.IGNORECASE)
-        if match and NARRATIVE_PREDICATE.match(sentence, match.end()):
-            return True
-        if (symbol, kind) == ('mcp', 'feature') and re.match(
-                r'Set the ' + subject + r' to expose read-only tools\b', sentence, re.IGNORECASE):
-            return True
-    return False
+        changed = match and NARRATIVE_PREDICATE.match(sentence, match.end())
+        documented_option = (symbol, kind) == ('mcp', 'feature') and re.match(
+            r'Set the ' + subject + r' to expose read-only tools\b', sentence, re.IGNORECASE)
+        if (statement and claim and not named and not source[claim[1]:span.start()].strip()
+                and NARRATIVE_CONTINUATION.match(sentence)):
+            # Include only directly attached usage/exception text, not an unrelated
+            # sentence that happened to share this paragraph or physical line.
+            claim = claim[0], span.end()
+            continue
+        if claim:
+            yield claim
+        if statement and (changed or documented_option):
+            left = span.start()
+            if kind in ('action', 'unverified-action') and left and source[left - 1:left] == '`':
+                left -= 1  # Include the opening delimiter hidden for subject matching.
+            claim = left, span.end()
+        else:
+            claim = None
+    if claim:
+        yield claim
+
+
+def narrative_candidates(doc, start, lines, symbol, kind):
+    source = '\n'.join(lines)
+    for left, right in narrative_claims(symbol, kind, source):
+        first = start + source.count('\n', 0, left)
+        passage = source[left:right].split('\n')
+        require(len(passage) <= 8, 'Narrative claim exceeded the citation budget; read the complete official notes')
+        yield doc, first, first + len(passage) - 1, '', passage, symbol, kind
 
 
 def candidate_evidence(config, chunks):
@@ -746,7 +808,9 @@ def candidate_evidence(config, chunks):
                 symbols.append((name, kind))
         if doc == 'notes' and not title and not heading:
             symbols.extend((feature, 'feature') for feature in FEATURES)
-            symbols = [(symbol, kind) for symbol, kind in symbols if narrative_change(symbol, kind, lines)]
+            for symbol, kind in symbols:
+                candidates.extend(narrative_candidates(doc, start, lines, symbol, kind))
+            continue
         if not symbols and title and re.match(BREAKING_HEADING + r'\n', heading):
             if config.external and re.match(r'Custom integrations\b', title, re.IGNORECASE):
                 symbols.append(('custom integrations', 'custom-api'))
@@ -847,11 +911,7 @@ def validate_findings(rows, candidates):
                                         group=heading if doc == 'changes' else ''),
                         err + 'excerpt does not name the integration or have explicit source scope')
             if doc == 'notes' and not heading:
-                require(first == 1 or not any(NARRATIVE_LABEL.match(without_link_targets(line))
-                                              for line in lines[:first - 1]),
-                        err + 'excerpt must retain its labeled subject')
-                require(narrative_change(symbol, kind, lines[first - 1:last]),
-                        err + 'excerpt does not document changed behavior for the integration or named feature')
+                require(first == 1 and last == len(lines), err + 'excerpt must be the complete narrative claim span')
     require(len(used) == len(candidates), 'Gemini reply has incomplete candidate coverage; no review was published')
     return sorted(rows)
 
@@ -884,8 +944,7 @@ def model_findings(generate, config, chunks):
             'name it in the excerpt unless its official changelog group or details panel identifies it. '
             'For a details-panel change, start the excerpt at line 1 unless selecting a specific action, '
             'migration or rollback passage; the report also cites the full entry with its continuations. '
-            'In ordinary narrative, cite the statement that describes changed behavior for the matched subject, '
-            'not a question, example, or mention in a change about another subject. '
+            'For ordinary narrative, each candidate is one screened claim; cite all its offered lines. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
             'if the excerpt documents a downgrade limitation, after for a relevant behavior to smoke-test, optional '
@@ -949,6 +1008,7 @@ def public_excerpt(lines):
     if re.search(r'(?i)ignore (?:all|previous|prior|instructions)|system (?:prompt|instruction)|```|[\x00-\x1f\u202a-\u202e\u2066-\u2069]', text):
         return ''
     text = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'{% my config_energy(?:\s+[^%]*)? %}', 'Energy settings', text)
     text = re.sub(r'https?://\S+|@[\w.-]+|\[/?(?:frontend)?#\d+\]|<[^>]*>|\{%.*?%\}', '', text)
     text = re.sub(r'\(\s*(?:-\s*)?\)', '', text)
     text = text.replace('[]', '').replace('**', '')
@@ -1009,6 +1069,11 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         return (where + 'If you use ESPHome voice timers, reload the integration on a test instance with '
                 'a timer running and compare its state with the behavior described above. The repository '
                 'does not verify which satellites or timers are active.')
+    if symbol == 'esphome' and 'radio frequency' in excerpt.lower():
+        where = f'ESPHome repository hint: {pointer}. ' if pointer else ''
+        return (where + 'If you have suitable ESPHome receiver hardware and a compatible remote or sensor, '
+                'try receiving a known signal on a test device and check that Home Assistant sees it. '
+                'No compatible radio hardware or live device was verified; no change is needed to keep the current setup.')
     if kind == 'feature':
         return {'mcp': 'If you use an MCP client, evaluate the documented capability on a test instance first; '
                        'verify access scope and keep existing controls unless the new setup is useful.',
@@ -1055,6 +1120,8 @@ def render(packet, sha, config, chunks):
         lines.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
     else:
         lines.append('Findings use the initial monthly release sections, not later patch sections.')
+        lines.append('Highlights without an attributable change statement were not assessed for applicability. '
+                     f'They remain for [manual review in the complete official notes]({urls["notes"]}).')
     candidates = candidate_evidence(config, chunks)
     findings = validate_findings(packet['findings'], candidates)
     grouped = {kind: [] for kind in DISPOSITIONS if kind != 'none'}

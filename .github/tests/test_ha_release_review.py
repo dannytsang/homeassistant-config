@@ -447,7 +447,7 @@ script sample:
                 'For example: “What does my Energy dashboard show?”')
         candidates = r.candidate_evidence(r.Inventory([]), [('notes', 1, 2, text)])
         self.assertEqual(r.validate_findings([[1, 'optional', 1, 1]], candidates), [[1, 'optional', 1, 1]])
-        with self.assertRaisesRegex(r.Closed, 'changed behavior'):
+        with self.assertRaisesRegex(r.Closed, 'excerpt is outside'):
             r.validate_findings([[1, 'optional', 2, 2]], candidates)
 
     def test_narrative_quotes_questions_and_fenced_examples_are_not_changes(self):
@@ -458,6 +458,55 @@ script sample:
         self.assertEqual([row[1] for row in r.candidate_evidence(r.Inventory([]),
                                                                [('notes', 1, 10, text)])], [10])
 
+    def test_narrative_compound_subject_preserves_wrapped_capability(self):
+        text = ('- **[ESPHome]** devices can now receive radio frequency signals,\n'
+                '  so a handheld remote or 433 MHz sensor can reach Home Assistant.')
+        candidates = r.candidate_evidence(r.Inventory(['esphome']), [('notes', 386, 387, text)])
+        self.assertEqual([(c[1:3], c[-2]) for c in candidates], [((386, 387), 'esphome')])
+        self.assertEqual(r.validate_findings([[1, 'optional', 1, 2]], candidates), [[1, 'optional', 1, 2]])
+        with self.assertRaisesRegex(r.Closed, 'claim span'):
+            r.validate_findings([[1, 'optional', 1, 1]], candidates)
+
+    def test_narrative_example_blocks_and_inline_code_never_become_claims(self):
+        text = ('Example transcript:\n\n'
+                '    Energy dashboard now disables all meters.\n\n'
+                '\tEnergy dashboard now drops reports.\n\n'
+                '> An example follows:\n'
+                'Energy dashboard now ignores sensors.\n\n'
+                '`Energy dashboard` now disables usage.\n\n'
+                '`Energy dashboard now corrupts data.`\n\n'
+                'The Energy dashboard adds a comparison view.')
+        candidates = r.candidate_evidence(r.Inventory([]), [('notes', 1, 14, text)])
+        self.assertEqual([(c[1], c[-2]) for c in candidates], [(14, 'energy')])
+
+    def test_narrative_prompt_and_report_exclude_adjacent_unsupported_passages(self):
+        note = ('The Energy dashboard adds a usage view. The battery now explodes.\n'
+                '> The Energy dashboard now disables all meters.\n')
+        notes = NOTES.replace('## Backward-incompatible changes', note + '\n## Backward-incompatible changes')
+
+        def rows(payload, end):
+            evidence = prompt(payload)
+            result = [[item['ref'], 'none', 0, 0] for item in evidence]
+            item, = [item for item in evidence if 'usage view' in ' '.join(item['lines'])]
+            result[item['ref'] - 1] = [item['ref'], 'optional', 1, end]
+            return reply(result)
+
+        raw = lambda path: notes if '/_posts/' in path else LOG
+        with self.assertRaisesRegex(r.Closed, 'excerpt'):
+            analyse(raw=raw, provider=lambda payload: rows(payload, 2))
+        def provider(payload):
+            offered = str(prompt(payload))
+            for text in ('disables all meters', 'battery now explodes'):
+                self.assertNotIn(text, offered)
+            return rows(payload, 1)
+
+        packet, chunks = analyse(raw=raw, provider=provider)
+        report = r.render(packet, SHA, CONF, chunks)[1]
+        self.assertIn('adds a usage view', report)
+        self.assertIn('manual review', report)
+        for text in ('disables all meters', 'battery now explodes'):
+            self.assertNotIn(text, report)
+
     def test_narrative_integration_bullet_does_not_reassign_its_component_to_another_domain(self):
         text = ('- **[System Bridge]** turns your computer into a device. The media player can now seek. '
                 '**[Discord]** now reconnects automatically.')
@@ -466,11 +515,13 @@ script sample:
 
     def test_feature_excerpt_cannot_cite_only_heading_or_another_feature(self):
         chunks = [('notes', 1, 3, '## Energy dashboard\nMQTT reconnect now works.\nThe Energy dashboard adds a comparison view.')]
-        for ref in (1, 2):
-            with self.assertRaisesRegex(r.Closed, 'named feature'):
+        generate = Mock(return_value=reply([[1, 'optional', 1, 1]]))
+        self.assertEqual(r.model_findings(generate, r.Inventory([]), chunks), [[1, 'optional', 1, 1]])
+        self.assertEqual(prompt(generate.call_args.args[0])[0]['lines'], ['The Energy dashboard adds a comparison view.'])
+        self.assertEqual(r.candidate_evidence(r.Inventory([]), chunks)[0][1:3], (3, 3))
+        for ref in (2, 3):
+            with self.assertRaisesRegex(r.Closed, 'excerpt is outside'):
                 r.model_findings(Mock(return_value=reply([[1, 'optional', ref, ref]])), r.Inventory([]), chunks)
-        self.assertEqual(r.model_findings(Mock(return_value=reply([[1, 'optional', 3, 3]])), r.Inventory([]), chunks),
-                         [[1, 'optional', 3, 3]])
 
 
 class ChangeUnitLedger(unittest.TestCase):
