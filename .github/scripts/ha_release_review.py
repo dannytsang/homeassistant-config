@@ -7,7 +7,8 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
+# Used only for the no-shell, read-only Git inventory below.
+import subprocess  # nosec B404
 import sys
 import urllib.error
 import urllib.request
@@ -174,7 +175,7 @@ def wire(url, name, headers=None, payload=None, limit=2_500_000, as_json=True):
     return strict_json(text, name) if as_json else text
 
 
-def github(token=''):
+def github(token=None):
     headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
     if token:
         headers['Authorization'] = f'Bearer {token}'
@@ -326,10 +327,13 @@ def evidence(api, raw, exact):
 
 
 def git(*args):
-    # Never pass GitHub/Gemini tokens to Git or invoke a shell with these arguments.
-    result = subprocess.run(['git', *args], check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            env={key: os.environ[key] for key in ('PATH', 'HOME', 'SYSTEMROOT') if key in os.environ},
-                            timeout=20)
+    # Use the Ubuntu runner's system Git, not a PATH lookup. Callers supply only
+    # fixed read-only commands/paths and a validated commit SHA, never release or model text.
+    result = subprocess.run(  # nosec B603
+        ['/usr/bin/git', *args], shell=False, check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        env={key: os.environ[key] for key in ('PATH', 'HOME', 'SYSTEMROOT') if key in os.environ},
+        timeout=20,
+    )
     require(result.returncode == 0 and len(result.stdout) < 1_000_000, 'Pinned config could not be inspected')
     return result.stdout.decode('utf-8')
 

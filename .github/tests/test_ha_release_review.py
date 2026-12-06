@@ -398,6 +398,10 @@ class ReleaseReviewTest(unittest.TestCase):
         gh = Mock(side_effect=[{'workflow_runs': [run]}, {'jobs': [{**job, 'completed_at': None}]}])
         self.assertIsNone(self.review.ci_evidence(gh, self.sha))
 
+    def test_git_runs_without_path_lookup(self):
+        with patch.dict(os.environ, {'PATH': os.devnull}):
+            self.assertTrue(self.review.git('--version').startswith('git version '))
+
     def test_inventory_uses_names_not_raw_values_or_arbitrary_stems(self):
         files = {'configuration.yaml': 'mqtt:\n  password: secret-marker\n',
                  '.github/ci/external-integrations.json': '{"integrations":[{"domain":"openid","repository":"cavefire/hass-openid"}]}'}
