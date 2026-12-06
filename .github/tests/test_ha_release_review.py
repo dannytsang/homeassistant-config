@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -259,33 +260,98 @@ class ReleaseReviewTest(unittest.TestCase):
         self.assertEqual(packet['findings'], [])
         self.assertIn('This does not establish compatibility.', self.review.render(packet, self.sha, self.config)[1])
 
-    def test_gemini_request_constrains_findings_to_the_sent_ids(self):
-        for chunks, section_id in [([('patch', 4, 5, 'MQTT update')], 1),
-                                   ([('notes', 1, 3, 'Intro'), ('changes', 4, 6, 'MQTT update')], 2)]:
+    def test_gemini_request_uses_same_typed_schema_at_realistic_inventory_and_section_scale(self):
+        large_config = ['mqtt', *(f'synthetic_{n:02}' for n in range(57))]
+        large_chunks = [('changes', n, n, f'MQTT update in synthetic entry {n}') for n in range(1, 501)]
+        schemas = []
+        for config, chunks in [(self.config, [('patch', 4, 5, 'MQTT update')]), (large_config, large_chunks)]:
+            section_id = len(chunks)
             response = self.response(json.dumps({'findings': [['mqtt', section_id, 'notable']]}))
             with (self.subTest(section_count=len(chunks)), patch.object(
                     self.review.OPENER, 'open', return_value=fixed_length(json.dumps(response).encode())) as opener):
-                findings = self.review.model_findings(self.review.gemini('synthetic-key'), self.config, chunks)
+                findings = self.review.model_findings(self.review.gemini('synthetic-key'), config, chunks)
             opener.assert_called_once()
             request = json.loads(opener.call_args.args[0].data)
             prompt = json.loads(request['contents'][0]['parts'][0]['text'])
-            schema = request['generationConfig'].get('responseJsonSchema')
+            generation = request['generationConfig']
+            self.assertEqual(generation['responseMimeType'], 'application/json')
+            schema = generation.get('responseJsonSchema')
             self.assertIsNotNone(schema, 'JSON MIME type alone does not constrain the findings')
+            schemas.append(schema)
+            self.assertEqual(prompt['integration_ids'], config)
+            self.assertEqual([entry[0] for entry in prompt['evidence']], list(range(1, section_id + 1)))
             self.assertEqual(schema['type'], 'object')
             self.assertFalse(schema['additionalProperties'])
             self.assertEqual(schema['required'], ['findings'])
             array = schema['properties']['findings']
-            self.assertEqual((array['type'], array['minItems'], array['maxItems']), ('array', 0, 24))
+            self.assertEqual(set(array), {'type', 'items'})
+            self.assertEqual(array['type'], 'array')
             row = array['items']
             self.assertEqual((row['type'], row['minItems'], row['maxItems']), ('array', 3, 3))
             integration, section, category = row['prefixItems']
-            self.assertEqual(integration, {'type': 'string', 'enum': prompt['integration_ids']})
-            ids = [entry[0] for entry in prompt['evidence']]
-            self.assertEqual(section, {'type': 'integer', 'minimum': min(ids), 'maximum': max(ids)})
+            self.assertEqual(integration, {'type': 'string'})
+            self.assertEqual(section, {'type': 'integer'})
             self.assertEqual(category['type'], 'string')
             self.assertCountEqual(category['enum'], ['breaking', 'notable', 'compatibility'])
             doc, start, end, _ = chunks[section_id - 1]
             self.assertEqual(findings, [['mqtt', doc, start, end, 'notable']])
+        self.assertEqual(schemas[0], schemas[1])
+
+    def test_gemini_http_errors_stop_cli_with_only_allowlisted_diagnostics(self):
+        sentinel = 'SYNTHETIC_PRIVATE_VALUE'
+
+        def envelope(status, code: int | float = 400, message=sentinel):
+            return json.dumps({'error': {'code': code, 'status': status, 'message': message,
+                                         'details': [{'reason': sentinel}]}}).encode()
+
+        body = envelope('INVALID_ARGUMENT')
+        chunked = f'{len(body):x}\r\n'.encode() + body + b'\r\n0\r\n\r\n'
+        cases = [
+            (400, envelope('INVALID_ARGUMENT'), 0, ' (INVALID_ARGUMENT)'),
+            (400, envelope('FAILED_PRECONDITION'), 0, ' (FAILED_PRECONDITION)'),
+            (400, envelope(sentinel), 0, ''),
+            (400, envelope(['INVALID_ARGUMENT']), 0, ''),
+            (400, envelope('INVALID_ARGUMENT', code=429), 0, ''),
+            (400, envelope('INVALID_ARGUMENT', code=400.0), 0, ''),
+            (400, envelope('INVALID_ARGUMENT', message=sentinel * 5000), 0, ''),
+            (400, envelope('INVALID_ARGUMENT'), 2, ''),
+            (400, b'{"error":{"code":400,"status":"INVALID_ARGUMENT","status":"INVALID_ARGUMENT"}}', 0, ''),
+            (400, b'<html>' + sentinel.encode() + b'</html>', 0, ''),
+            (400, b'\xff', 0, ''),
+            (400, chunked, None, ' (INVALID_ARGUMENT)'),
+            (400, chunked[:-2], None, ''),
+            (403, envelope('INVALID_ARGUMENT', code=403), 0, ''),
+            (429, envelope('FAILED_PRECONDITION', code=429), 0, ''),
+        ]
+        for i, (code, body, extra, suffix) in enumerate(cases):
+            framing = 'Transfer-Encoding: chunked' if extra is None else f'Content-Length: {len(body) + extra}'
+            response = http_response(f'{framing}\r\nX-Private: {sentinel}'.encode(), body, f'{code} {sentinel}'.encode())
+            # Exercise the same stdlib HTTPError wrapping used by the real opener.
+            def reject(request, **_):
+                urllib.request.HTTPDefaultErrorHandler().http_error_default(
+                    request, response, code, sentinel, response.headers)
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with self.subTest(case=i), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / 'packet'
+                env = {'GITHUB_REPOSITORY': self.review.REPO, 'GITHUB_REF': 'refs/heads/main',
+                       'GITHUB_SHA': self.sha, 'GH_TOKEN': sentinel, 'GEMINI_API_KEY': sentinel,
+                       'GITHUB_OUTPUT': str(output)}
+                github = Mock(side_effect=self.github)
+                with (patch.dict(os.environ, env, clear=True),
+                      patch.object(self.review, 'github', return_value=github),
+                      patch.object(self.review, 'inventory', return_value=self.config),
+                      patch.object(self.review, 'raw_text', side_effect=[self.notes, self.changelog]),
+                      patch.object(self.review.OPENER, 'open', side_effect=reject) as opener,
+                      patch.object(sys, 'argv', ['review', 'analyse']),
+                      patch.object(sys, 'stdout', stdout), patch.object(sys, 'stderr', stderr)):
+                    self.assertEqual(self.review.main(), 1)
+                self.assertFalse(output.exists())
+                opener.assert_called_once()
+                self.assertTrue(response.closed)
+                self.assertTrue(all(not call.kwargs for call in github.call_args_list))
+                self.assertEqual(stdout.getvalue(), '')
+                self.assertEqual(stderr.getvalue(), f'Release review stopped: Gemini: HTTP {code}{suffix}\n')
 
     def test_invalid_findings_report_only_row_and_reason(self):
         chunks = [('notes', 1, 1, 'MQTT update')]
@@ -344,6 +410,16 @@ class ReleaseReviewTest(unittest.TestCase):
             with self.subTest(response=response), self.assertRaises(self.review.Closed):
                 self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
                                     Mock(return_value=response), self.sha, '', self.config)
+
+    def test_model_schema_does_not_replace_count_or_lexical_grounding(self):
+        chunks = [('notes', n, n, 'MQTT update') for n in range(1, 26)]
+        for rows, reason in [([['mqtt', n, 'notable'] for n in range(1, 26)], 'findings contract'),
+                             ([['openid', 1, 'notable']], 'does not name the integration')]:
+            envelope = self.response(json.dumps({'findings': rows}))
+            with (self.subTest(reason=reason),
+                  patch.object(self.review.OPENER, 'open', return_value=fixed_length(json.dumps(envelope).encode())),
+                  self.assertRaisesRegex(self.review.Closed, reason)):
+                self.review.model_findings(self.review.gemini('synthetic-key'), self.config, chunks)
 
     def test_writer_rejects_tampering_before_issue_api(self):
         packet = self.review.analyse(self.github, Mock(side_effect=[self.notes, self.changelog]),
