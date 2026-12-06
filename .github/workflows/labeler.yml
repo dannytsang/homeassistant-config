@@ -2,44 +2,60 @@ name: PR Labeler
 
 # yamllint disable-line rule:truthy
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
+  schedule:
+    - cron: '17 * * * *'
+
+permissions: {}
+
+concurrency:
+  group: scheduled-pr-labeler
+  cancel-in-progress: false
+
 jobs:
+  discover:
+    if: github.repository == 'dannytsang/homeassistant-config' && github.ref == 'refs/heads/main'
+    permissions:
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pr-numbers: ${{ steps.open-prs.outputs.pr-numbers }}
+    steps:
+      - name: List open pull requests
+        id: open-prs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Publish only validated numbers, and only after every page succeeds.
+          numbers=$(
+            gh api --paginate 'repos/dannytsang/homeassistant-config/pulls?state=open&per_page=100' |
+              jq --slurp --raw-output '
+                if length == 0 then error("Missing pull request page") else . end |
+                map(if type == "array" then .[] else error("Invalid pull request page") end |
+                  if type == "object" then .number else null end |
+                  if type == "number" and . > 0 and . <= 9007199254740991 and . == floor
+                  then floor else error("Invalid pull request number") end) |
+                unique[]
+              '
+          )
+          if [[ -z "$numbers" ]]; then
+            printf '%s\n' 'No open pull requests to label.'
+          else
+            printf 'pr-numbers<<END_NUMBERS\n%s\nEND_NUMBERS\n' "$numbers" >> "$GITHUB_OUTPUT"
+          fi
+
   labeler:
+    needs: discover
+    if: needs.discover.outputs.pr-numbers != ''
     permissions:
       contents: read
       pull-requests: write
-      issues: write
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/labeler@v7
-        id: labeler
+      # No checkout: the action reads configuration at the scheduled run's SHA.
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ needs.discover.outputs.pr-numbers }}
           sync-labels: true
-      - name: Summarise labeling
-        if: always()
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BRANCH: ${{ github.head_ref }}
-        run: |
-          {
-            echo "## 🏷️ PR Labeler Summary"
-            echo ""
-            echo "✅ Auto-labeling completed for PR #${{ github.event.pull_request.number }}"
-            echo ""
-            echo "- **PR Title:** ${PR_TITLE}"
-            echo "- **Branch:** \`${PR_BRANCH}\`"
-            echo "- **Labels applied:** Check the PR labels above"
-            echo ""
-            echo "Labels are automatically applied based on file changes:"
-            echo "- \`ci\` — Changes to \`.github/**\`"
-            echo "- \`docs\` — Changes to \`*.md\` files"
-            echo "- \`custom-components\` — Changes to \`custom_components/**\`"
-            echo "- \`esphome\` — Changes to \`esphome/**\`"
-            echo "- \`frontend\` — Changes to automations, scripts, or scenes"
-          } >> "$GITHUB_STEP_SUMMARY"
