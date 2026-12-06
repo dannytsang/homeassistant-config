@@ -57,7 +57,8 @@ DISPOSITIONS = {'before': 'Check before upgrading', 'migration': 'Plan a conditi
 AMBIGUOUS = frozenset('delete sensor script scene stream notify automation conversation cloud frontend logger telegram lg homeassistant weather retry calendar steam'.split())
 # Only these public HA schema symbols are projected from action declarations.
 ACTION_FIELDS = {'mqtt.publish': ('retain', 'payload'), 'delete.files_in_folder': ()}
-FEATURES = {'mcp': r'\bMCP\b|Model Context Protocol', 'energy': r'\bEnergy dashboard\b'}
+FEATURES = {'mcp': r'(?:MCP|Model Context Protocol)(?: server)?',
+            'energy': r'Energy (?:dashboard|cards|settings)'}
 DOC_NAMES = {'notes': 'Official monthly release notes', 'changes': 'Official monthly changelog',
              'patch': 'Exact patch notes'}
 PACKET_FIELDS = {'version', 'released', 'config', 'site', 'post_day', 'source_digest', 'findings', 'ci'}
@@ -557,6 +558,7 @@ def prose_units(lines, start):
 PANEL_METADATA = re.compile(r'^\[[^\]]+\]:\s*\S|^\(\s*\[(?:@|#|frontend#)|'
                             r'^(?:\s*\(\[[^\]]+ documentation\]\)\s*)+$', re.IGNORECASE)
 PANEL_DIVIDER = re.compile(r'^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$')
+CODE_FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 APP_USER = re.compile(r'^If you (?:use|run) the (?:community )?(?:add-on|app)\b', re.IGNORECASE)
 APP_DEVELOPER = re.compile(r'^For (?:add-on|app) developers:', re.IGNORECASE)
 
@@ -574,7 +576,7 @@ def panel_changes(lines, start):
     first = last = -1
     fence = ''
     for i, line in enumerate([*lines, '---']):
-        marker = re.match(r'^ {0,3}(`{3,}|~{3,})(.*)$', line)
+        marker = CODE_FENCE.match(line)
         if fence and i < len(lines):
             if marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = ''
@@ -596,6 +598,7 @@ def panel_changes(lines, start):
 
 def release_units(chunks):
     group = ''
+    fence = ''
     for doc, start, end, text in chunks:
         if doc in ('changes', 'patch'):
             for number, line in enumerate(text.splitlines(), start):
@@ -622,7 +625,19 @@ def release_units(chunks):
                 for left, right, lines in changes:
                     yield doc, left, right, context, lines
         else:
-            for first, last, lines in prose_units(text.split('\n'), start):
+            prose = []
+            for line in text.split('\n'):
+                marker = CODE_FENCE.match(line)
+                if fence:
+                    if marker and marker[1].startswith(fence) and not marker[2].strip():
+                        fence = ''
+                    prose.append('')
+                elif marker:
+                    fence = marker[1]
+                    prose.append('')
+                else:
+                    prose.append(line)
+            for first, last, lines in prose_units(prose, start):
                 yield doc, first, last, heading, lines
 
 
@@ -658,6 +673,55 @@ def subject_matches(name, text, *, title='', group=''):
     return domain_named(name, text, group=group)
 
 
+NARRATIVE_PREDICATE = re.compile(
+    r'\s+(?:now\s+(?!and\b)\w+|(?:can|will)\s+now\b|no longer\b|'
+    r'(?:has|have)\s+(?:an? new|changed|been (?:added|removed|renamed|updated|replaced))\b|'
+    r'(?:adds?|changes?|drops?|introduces?|replaces?|removes?|renames?)\s+\S)', re.IGNORECASE)
+NARRATIVE_LABEL = re.compile(r'^\s*(?:[-+*]\s+)?\*\*\[([^\]]+)\]\*\*')
+
+
+def narrative_change(symbol, kind, lines):
+    """Conservative prose screen: a matched name must be the subject of a change.
+
+    Public prose is not a changelog entry. A name in a question, link, example,
+    or the object of a change to a different product does not establish scope.
+    """
+    if kind == 'feature':
+        subject = FEATURES[symbol]
+    elif kind in ('action', 'unverified-action'):
+        subject = re.escape(symbol)
+    else:
+        names = {symbol, symbol.replace('_', ' '), *ALIASES.get(symbol, ())}
+        subject = (r'(?:' + '|'.join(map(re.escape, sorted(names))) + r')'
+                   r'(?: integration| discovery| action| callback)?')
+
+    prose = ' '.join(line.strip() for line in lines
+                     if not line.lstrip().startswith(('#', '>', '<', '```', '~~~'))
+                     and not PANEL_METADATA.match(line.strip()))
+    prose = re.sub(r'{% my config_energy(?:\s+[^%]*)? %}', 'Energy settings', prose)
+    prose = without_link_targets(prose)
+    prose = re.sub(r'"[^"\n]*"|“[^”\n]*”', ' ', prose)
+    label = ''
+    for sentence, punctuation in re.findall(r'(.*?)([.!?](?=\s|$)|$)', prose):
+        # Linked labels on integration highlights also scope their follow-up sentences.
+        if named := NARRATIVE_LABEL.match(sentence):
+            label = named[1]
+        if label and (kind == 'feature'
+                      or not subject_matches(symbol.split('.')[0], '', group=label)):
+            continue
+        if punctuation == '?':
+            continue
+        sentence = re.sub(r'^\s*(?:[-+]\s+|\d+[.)]\s+)?', '', sentence)
+        sentence = re.sub(r'[*`\[\]]', '', sentence)
+        match = re.match(r'(?:the\s+)?' + subject + r'(?=\s)', sentence, re.IGNORECASE)
+        if match and NARRATIVE_PREDICATE.match(sentence, match.end()):
+            return True
+        if (symbol, kind) == ('mcp', 'feature') and re.match(
+                r'Set the ' + subject + r' to expose read-only tools\b', sentence, re.IGNORECASE):
+            return True
+    return False
+
+
 def candidate_evidence(config, chunks):
     config = as_inventory(config)
     public_domains = set(config.names) & (ROOT_HINTS | PACKAGE_HINTS | EXTERNAL_HINTS)
@@ -680,8 +744,9 @@ def candidate_evidence(config, chunks):
             if subject_matches(name, scope, title=title, group=group):
                 kind = 'custom' if name in config.external else 'repo-hint'
                 symbols.append((name, kind))
-        symbols.extend((feature, 'feature') for feature, pattern in FEATURES.items()
-                       if doc == 'notes' and not title and re.search(pattern, scope, re.IGNORECASE))
+        if doc == 'notes' and not title and not heading:
+            symbols.extend((feature, 'feature') for feature in FEATURES)
+            symbols = [(symbol, kind) for symbol, kind in symbols if narrative_change(symbol, kind, lines)]
         if not symbols and title and re.match(BREAKING_HEADING + r'\n', heading):
             if config.external and re.match(r'Custom integrations\b', title, re.IGNORECASE):
                 symbols.append(('custom integrations', 'custom-api'))
@@ -781,10 +846,12 @@ def validate_findings(rows, candidates):
                 require(subject_matches(symbol, excerpt, title=panel_title(heading),
                                         group=heading if doc == 'changes' else ''),
                         err + 'excerpt does not name the integration or have explicit source scope')
-            if disposition == 'optional' and candidate[-1] == 'feature':
-                require(re.search(FEATURES[candidate[-2]], excerpt, re.IGNORECASE)
-                        and any(line.strip() and not line.lstrip().startswith('#') for line in lines[first - 1:last]),
-                        err + 'excerpt does not explain the named feature')
+            if doc == 'notes' and not heading:
+                require(first == 1 or not any(NARRATIVE_LABEL.match(without_link_targets(line))
+                                              for line in lines[:first - 1]),
+                        err + 'excerpt must retain its labeled subject')
+                require(narrative_change(symbol, kind, lines[first - 1:last]),
+                        err + 'excerpt does not document changed behavior for the integration or named feature')
     require(len(used) == len(candidates), 'Gemini reply has incomplete candidate coverage; no review was published')
     return sorted(rows)
 
@@ -817,6 +884,8 @@ def model_findings(generate, config, chunks):
             'name it in the excerpt unless its official changelog group or details panel identifies it. '
             'For a details-panel change, start the excerpt at line 1 unless selecting a specific action, '
             'migration or rollback passage; the report also cites the full entry with its continuations. '
+            'In ordinary narrative, cite the statement that describes changed behavior for the matched subject, '
+            'not a question, example, or mention in a change about another subject. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
             'if the excerpt documents a downgrade limitation, after for a relevant behavior to smoke-test, optional '

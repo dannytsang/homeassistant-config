@@ -128,6 +128,9 @@ lines for each screened candidate. The script validates all references, quotes
 the public source as text, and renders conditional checks and optional trials.
 Named release panels and changelog groups identify the affected subjects;
 incidental mentions in those entries do not imply another integration changed.
+Outside these structured sections, the screen requires a statement of changed
+behavior for the named subject in the cited passage. Community resources,
+questions, and examples do not establish integration or feature relevance.
 Within a breaking-change panel, separately delimited entries and explicitly
 addressed app audiences are reviewed independently. Attribution and reference
 definitions are not change evidence. The report cites the complete entry so

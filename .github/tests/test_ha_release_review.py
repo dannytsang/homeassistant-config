@@ -432,6 +432,38 @@ script sample:
         config = r.Inventory(['weather', 'mqtt', 'sensor', 'delete'])
         self.assertEqual([c[-2] for c in r.candidate_evidence(config, chunks)], ['weather', 'weather'])
 
+    def test_narrative_mentions_without_a_change_to_the_subject_are_ineligible(self):
+        text = ('## Highlights\nOur Discord server is now open to everyone.\n\n'
+                'Or: “Is my home battery set up right in the Energy dashboard?”\n\n'
+                'The AI assistant can now change your Energy dashboard settings.\n\n'
+                'The Discord integration now reconnects automatically.\n\n'
+                '{% my config_energy title="**Settings** > **Energy**" %} now lists unassigned meters in your Energy dashboard.\n\n'
+                'Set the Model Context Protocol server to expose read-only tools.')
+        candidates = r.candidate_evidence(r.Inventory(['discord']), [('notes', 1, 12, text)])
+        self.assertEqual([(row[1], row[-2]) for row in candidates], [(8, 'discord'), (10, 'energy'), (12, 'mcp')])
+
+    def test_narrative_excerpt_must_contain_the_change_not_just_the_example(self):
+        text = ('The Energy dashboard adds a comparison view.\n'
+                'For example: “What does my Energy dashboard show?”')
+        candidates = r.candidate_evidence(r.Inventory([]), [('notes', 1, 2, text)])
+        self.assertEqual(r.validate_findings([[1, 'optional', 1, 1]], candidates), [[1, 'optional', 1, 1]])
+        with self.assertRaisesRegex(r.Closed, 'changed behavior'):
+            r.validate_findings([[1, 'optional', 2, 2]], candidates)
+
+    def test_narrative_quotes_questions_and_fenced_examples_are_not_changes(self):
+        text = ('The Energy dashboard can now compare months?\n\n'
+                '> The Energy dashboard now shows yearly totals.\n\n'
+                '```text\n\nThe Energy dashboard now calculates next year’s costs.\n```\n\n'
+                'The Energy dashboard adds a view for this month.')
+        self.assertEqual([row[1] for row in r.candidate_evidence(r.Inventory([]),
+                                                               [('notes', 1, 10, text)])], [10])
+
+    def test_narrative_integration_bullet_does_not_reassign_its_component_to_another_domain(self):
+        text = ('- **[System Bridge]** turns your computer into a device. The media player can now seek. '
+                '**[Discord]** now reconnects automatically.')
+        candidates = r.candidate_evidence(r.Inventory(['media_player', 'discord']), [('notes', 1, 1, text)])
+        self.assertEqual([row[-2] for row in candidates], ['discord'])
+
     def test_feature_excerpt_cannot_cite_only_heading_or_another_feature(self):
         chunks = [('notes', 1, 3, '## Energy dashboard\nMQTT reconnect now works.\nThe Energy dashboard adds a comparison view.')]
         for ref in (1, 2):
