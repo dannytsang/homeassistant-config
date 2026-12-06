@@ -441,6 +441,97 @@ script sample:
                          [[1, 'optional', 3, 3]])
 
 
+class ChangeUnitLedger(unittest.TestCase):
+    # Shortened public 2026.12.0 Supervisor panel, preserving boundaries and trailing context.
+    ADMIN = 'The `supervisor/api` websocket command now requires an administrator user.'
+    EXCEPTION = 'This only affects custom clients that call `supervisor/api` with a non-administrator user.'
+    CREDIT = '([@agners] - [#188782]) ([Home Assistant Supervisor documentation])'
+    HUB = 'If you use the community app Home Assistant Matter Hub, update it to [version 2.1.0](https://example.org/v2.1.0) or newer.'
+    HEADER = 'For app developers: requests through ingress now include the standard `X-Forwarded-Prefix` header.'
+    CFG = r.Inventory(['supervisor'], {'supervisor': [('packages/integrations/supervisor.yaml', 1)]})
+
+    def run_panel(self, provider):
+        panel = ('{% details "Home Assistant Supervisor" %}\n\n' + self.ADMIN + '\n\n'
+                 + self.EXCEPTION + '\n\n' + self.CREDIT + '\n'
+                 + '[#188782]: https://github.com/home-assistant/core/pull/188782\n\n---\n\n'
+                 + self.HUB + '\n\n' + self.HEADER + '\n\n{% enddetails %}')
+        notes = NOTES[:NOTES.index('{% details')] + panel + '\n' + NOTES[NOTES.index('## All changes'):]
+        packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                   provider, SHA, MONTH, self.CFG)
+        return r.render(packet, SHA, self.CFG, chunks)[1]
+
+    def test_independent_changes_and_audiences_survive_all_dismissals(self):
+        seen = []
+
+        def dismiss(payload):
+            for item in prompt(payload):
+                if 'Supervisor' in item['context']:
+                    seen.append(item['evidence_kind'])
+                    self.assertNotIn(self.CREDIT, item['lines'])
+            return reply([[row['ref'], 'none', 0, 0] for row in prompt(payload)])
+
+        body = self.run_panel(dismiss)
+        self.assertEqual(seen, ['repo-hint', 'unmapped', 'unmapped'])
+        self.assertIn('#L9-L11', body)
+        self.assertIn('non-administrator user', body)
+        self.assertIn('#L18-L18', body)
+        self.assertIn('Matter Hub', body)
+        self.assertIn('version 2.1.0', body)
+        self.assertIn('#L20-L20', body)
+        self.assertIn('X-Forwarded-Prefix', body)
+        self.assertIn('Check the installed app and version', body)
+        self.assertIn('test its ingress requests', body)
+        self.assertEqual(body.count('supervisor.yaml#L1'), 1)
+
+    def test_metadata_only_breaking_panel_is_not_complete(self):
+        panel = ('## Backward-incompatible changes\n{% details "Home Assistant Supervisor" %}\n'
+                 + self.CREDIT + '\n{% enddetails %}')
+        provider = Mock(return_value=reply([]))
+        with self.assertRaisesRegex(r.Closed, 'no substantive'):
+            r.model_findings(provider, self.CFG, [('notes', 1, 4, panel)])
+        provider.assert_not_called()
+
+    def test_divider_inside_fence_does_not_create_another_change(self):
+        panel = ('## Backward-incompatible changes\n{% details "Home Assistant Supervisor" %}\n'
+                 'Ingress sample format now changes.\n```yaml\n---\nexample: value\n```\n'
+                 'Existing clients without ingress are unaffected.\n{% enddetails %}')
+        candidates = r.candidate_evidence(self.CFG, [('notes', 1, 9, panel)])
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0][1:3], (3, 8))
+
+    def test_model_cannot_cite_credit_as_evidence(self):
+        def select_credit(payload):
+            rows = []
+            for item in prompt(payload):
+                if item['symbol'] == 'supervisor':
+                    lines = item['lines']
+                    credit = lines.index(self.CREDIT) + 1 if self.CREDIT in lines else len(lines) + 1
+                    rows.append([item['ref'], 'before', credit, credit])
+                else:
+                    rows.append([item['ref'], 'none', 0, 0])
+            return reply(rows)
+
+        with self.assertRaisesRegex(r.Closed, 'excerpt'):
+            self.run_panel(select_credit)
+
+    def test_model_short_selection_cannot_decontextualize_change(self):
+        def select_change_only(payload):
+            rows = []
+            for item in prompt(payload):
+                if item['symbol'] == 'supervisor':
+                    change = item['lines'].index(self.ADMIN) + 1
+                    rows.append([item['ref'], 'before', change, change])
+                else:
+                    rows.append([item['ref'], 'none', 0, 0])
+            return reply(rows)
+
+        body = self.run_panel(select_change_only)
+        before = body.split('### Check before upgrading', 1)[1].split('\n### ', 1)[0]
+        self.assertIn('requires an administrator user', before)
+        self.assertIn('non-administrator user', before)
+        self.assertNotIn('Matter Hub', before)
+
+
 class IssuePublishing(unittest.TestCase):
     def test_partial_issue_rows_prevent_create_even_when_the_page_is_readable(self):
         packet, _ = analyse(PATCH)

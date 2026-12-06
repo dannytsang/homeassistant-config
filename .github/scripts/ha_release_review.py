@@ -554,6 +554,46 @@ def prose_units(lines, start):
         yield start + first, start + len(lines) - 1, lines[first:]
 
 
+PANEL_METADATA = re.compile(r'^\[[^\]]+\]:\s*\S|^\(\s*\[(?:@|#|frontend#)|'
+                            r'^(?:\s*\(\[[^\]]+ documentation\]\)\s*)+$', re.IGNORECASE)
+PANEL_DIVIDER = re.compile(r'^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$')
+APP_USER = re.compile(r'^If you (?:use|run) the (?:community )?(?:add-on|app)\b', re.IGNORECASE)
+APP_DEVELOPER = re.compile(r'^For (?:add-on|app) developers:', re.IGNORECASE)
+
+
+def panel_audience(line):
+    if APP_USER.match(line):
+        return 'App users'
+    if APP_DEVELOPER.match(line):
+        return 'App developers'
+    return ''
+
+
+def panel_changes(lines, start):
+    """Index official entries, not panels. Keep blank-separated continuations within an entry."""
+    first = last = -1
+    fence = ''
+    for i, line in enumerate([*lines, '---']):
+        marker = re.match(r'^ {0,3}(`{3,}|~{3,})(.*)$', line)
+        if fence and i < len(lines):
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = ''
+            last = i
+            continue
+        if marker:
+            fence = marker[1]
+        boundary = PANEL_DIVIDER.fullmatch(line) or PANEL_METADATA.match(line.strip())
+        if boundary or (i > 0 and not lines[i - 1].strip() and panel_audience(line)):
+            if first >= 0:
+                yield start + first, start + last, lines[first:last + 1]
+            first = last = -1
+            if boundary:
+                continue
+        if line.strip():
+            first = i if first < 0 else first
+            last = i
+
+
 def release_units(chunks):
     group = ''
     for doc, start, end, text in chunks:
@@ -576,8 +616,11 @@ def release_units(chunks):
         if panels:
             for panel in panels:
                 first = start + text.count('\n', 0, panel.start(1))
-                lines = panel[1].splitlines()
-                yield doc, first, first + len(lines) - 1, heading + '\n' + panel[0].splitlines()[0], lines
+                context = heading + '\n' + panel[0].splitlines()[0]
+                changes = list(panel_changes(panel[1].splitlines(), first))
+                require(changes or not heading, 'Breaking panel contains no substantive change evidence')
+                for left, right, lines in changes:
+                    yield doc, left, right, context, lines
         else:
             for first, last, lines in prose_units(text.split('\n'), start):
                 yield doc, first, last, heading, lines
@@ -624,6 +667,11 @@ def candidate_evidence(config, chunks):
         title = panel_title(heading)
         group = heading if doc == 'changes' else ''
         scope = without_link_targets(text)
+        if title and panel_audience(lines[0]):
+            # These statements explicitly address an app audience rather than the panel's integration.
+            # A matching integration hint is not evidence of app installation or authorship.
+            candidates.append((doc, start, end, heading, lines, 'unmapped', 'unmapped'))
+            continue
         exact = {symbol for symbol in ACTION_FIELDS if mentions(symbol, scope)
                  and (not (title or group) or subject_matches(symbol.split('.')[0], scope, title=title, group=group))}
         covered = {symbol.split('.')[0] for symbol in exact}
@@ -675,6 +723,9 @@ def breaking_fallback(candidate):
     _, start, _, _, lines, symbol, kind = candidate
     if not is_breaking(candidate):
         return None
+    if panel_title(candidate[3]):
+        # The renderer cites the complete entry. A dismissal cannot erase an indexed change.
+        return ('before' if kind == 'action' else 'unknown'), 1, len(lines)
     for first, last, paragraph in prose_units(lines, start):
         if kind in ('repo-hint', 'custom', 'unmapped', 'unverified-action'):
             for offset, line in enumerate(paragraph):
@@ -722,6 +773,8 @@ def validate_findings(rows, candidates):
             require(candidate[-1] not in ('action', 'unverified-action')
                     or mentions(candidate[-2], excerpt), err + 'excerpt does not name the action')
             doc, heading, symbol, kind = candidate[0], candidate[3], candidate[-2], candidate[-1]
+            if panel_title(heading) and kind not in ('action', 'unverified-action') and disposition not in MIGRATION_SIGNALS:
+                require(first == 1, err + 'excerpt must include the start of the official change')
             if kind in ('repo-hint', 'custom'):
                 # An official changelog group or explicitly titled details panel can supply scope.
                 # A mention elsewhere in an ordinary section cannot lend scope to the selected lines.
@@ -762,6 +815,8 @@ def model_findings(generate, config, chunks):
             'line range (up to eight lines) containing the actual change, its triggering condition, and any '
             'exception or migration advice. For an action the excerpt must name its exact symbol. For an integration, '
             'name it in the excerpt unless its official changelog group or details panel identifies it. '
+            'For a details-panel change, start the excerpt at line 1 unless selecting a specific action, '
+            'migration or rollback passage; the report also cites the full entry with its continuations. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
             'if the excerpt documents a downgrade limitation, after for a relevant behavior to smoke-test, optional '
@@ -835,7 +890,7 @@ def public_excerpt(lines):
     return re.sub(r'[^\w\s,.!?;:()/-]', lambda match: f'&#{ord(match[0])};', text)
 
 
-def recommendation(symbol, kind, disposition, base, config, excerpt):
+def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''):
     links = [f'[{path}:{line}]({base}/{path}#L{line})' if line else f'[CI manifest]({base}/{path})'
              for path, line in config.facts.get(symbol, ())]
     pointer = ', '.join(links[:5])
@@ -863,6 +918,13 @@ def recommendation(symbol, kind, disposition, base, config, excerpt):
         return ('No matching allowlisted declaration was verified in the scanned package YAML. Check UI-managed '
                 'scripts and automations for the exact action before deciding whether the change applies.')
     if kind == 'unmapped':
+        if audience == 'App users':
+            return ('Check the installed app and version against the cited requirement before upgrading. '
+                    'If you use the app, follow its documented upgrade or migration and test the affected path. '
+                    'No app installation or version was verified.')
+        if audience == 'App developers':
+            return ('If you maintain an affected app, test its ingress requests in a test instance against '
+                    'the cited change. No app development or deployment was verified.')
         return ('No allowlisted repository evidence linked this incompatibility to the checked-in setup. '
                 'Check UI-only integrations and configuration against the cited condition before ruling it out.')
     if kind == 'custom':
@@ -938,6 +1000,8 @@ def render(packet, sha, config, chunks):
             disposition, first, last = fallback
         doc, start, _, heading, source, symbol, kind = candidate
         require((doc == 'patch') == patch, 'Candidate source does not belong to the exact release')
+        if panel_title(heading):
+            first, last = 1, len(source)  # A short model selection must not remove conditions or exceptions.
         excerpt = public_excerpt(source[first - 1:last])
         if not excerpt:
             disposition = 'unknown'
@@ -948,11 +1012,13 @@ def render(packet, sha, config, chunks):
             reference += f' · [change #{pr[2]}](https://github.com/home-assistant/{project}/pull/{pr[2]})'
         label = 'Public source excerpt' if excerpt else 'Read the cited source; no safe short excerpt was available'
         subject = f'`{symbol}`'
+        audience = ''
         if kind in ('unmapped', 'custom-api') and (title := panel_title(heading)):
-            subject = public_excerpt([title]) or subject
+            audience = panel_audience(source[0])
+            subject = audience or public_excerpt([title]) or subject
         grouped[disposition].append(f'- **{subject}** — {reference}. '
                                     f'{label}{": “" + excerpt + "”" if excerpt else "."}\n'
-                                    f'  {recommendation(symbol, kind, disposition, base, config, excerpt)}')
+                                    f'  {recommendation(symbol, kind, disposition, base, config, excerpt, audience)}')
     if config.external:
         names = ', '.join(f'`{name}`' for name in sorted(config.external & EXTERNAL_HINTS))
         grouped['custom'].append(f'- [CI inventory]({base}/.github/ci/external-integrations.json): {names}. '

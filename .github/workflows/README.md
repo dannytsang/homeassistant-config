@@ -128,6 +128,11 @@ lines for each screened candidate. The script validates all references, quotes
 the public source as text, and renders conditional checks and optional trials.
 Named release panels and changelog groups identify the affected subjects;
 incidental mentions in those entries do not imply another integration changed.
+Within a breaking-change panel, separately delimited entries and explicitly
+addressed app audiences are reviewed independently. Attribution and reference
+definitions are not change evidence. The report cites the complete entry so
+a short model selection cannot hide a condition or exception. An integration
+hint does not establish use of an app named in the same panel.
 An official breaking change naming a verified action remains a linked
 pre-upgrade check even if Gemini returns no action. Other breaking changes with
 unverified applicability remain linked as unresolved, not counted as no action.
