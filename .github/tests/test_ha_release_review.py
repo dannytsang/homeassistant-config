@@ -714,7 +714,7 @@ script sample:
         limit = 'Only administrators can use either of these new features.'
         reflow = 'Access to both new features\nis limited to full-access accounts.'
         nested = '  - To open the diagnostic view, you must be an administrator.'
-        for passage, shared, independently_nested in (
+        for passage, shared, independent in (
             (f'{limit}\n\n{rf}\n{mqtt}', limit, False),
             (f'{rf}\n{mqtt}\n\n{limit}', limit, False),
             (f'{rf}\n{mqtt}\n{reflow}', reflow, False),
@@ -723,9 +723,16 @@ script sample:
              'To use them, you must be an administrator.', False),
             (f'{rf}\n{mqtt[:-1]}; access to both new features is limited to full-access accounts.',
              'access to both new features is limited to full-access accounts.', False),
+            (f'{rf}\n{mqtt[:-1]}, and both new features require administrator access.',
+             'both new features require administrator access', False),
+            (f'{rf}\n{mqtt[:-1]} (both new features require administrator access).',
+             'both new features require administrator access', False),
+            (f'{rf}\n{mqtt} Both new features require administrator access.',
+             'Both new features require administrator access', False),
             (f'1. {rf[2:]}\n2. {mqtt[2:]}\n\n{limit}', limit, False),
-            (f'{rf}\n{mqtt}\n\n{nested}', '', True),
-            (f'{rf}\n{mqtt}', '', False),
+            (f'{rf}\n{mqtt}\n\n{nested}', nested, False),
+            (f'{rf}\n{mqtt}', 'now adds a diagnostic view', False),
+            (rf, '', True),
         ):
             with self.subTest(passage=passage):
                 notes = NOTES.replace('## Backward-incompatible changes',
@@ -753,7 +760,7 @@ script sample:
                                            generate, SHA, MONTH, config)
                 report = r.render(packet, SHA, config, chunks)[1]
                 generate.assert_called_once()
-                self.assertEqual(set(offers), {'esphome', 'mqtt'})
+                self.assertEqual(set(offers), {'esphome', 'mqtt'} if shared else {'esphome'})
                 if shared:
                     for item in offers.values():
                         self.assertIn(shared, '\n'.join(item['lines']))
@@ -768,13 +775,60 @@ script sample:
                     self.assertEqual(report.count(f'#L{first}-L{last})'), 2)
                     self.assertNotIn('try receiving a known signal', report)
                     self.assertIn('No trial recommended for this item', report)
-                else:
+                    self.assertIn('devices can now receive radio-frequency signals', report)
+                    self.assertIn(' '.join(shared.strip().lstrip('- ').split()), report)
+                elif independent:
                     self.assertIn('optional', offers['esphome']['allowed'])
                     self.assertEqual(offers['esphome']['lines'], [rf])
                     self.assertIn('try receiving a known signal', report)
-                    if independently_nested:
-                        self.assertIn(nested.strip().lstrip('- '), ' '.join(offers['mqtt']['lines']))
-                        self.assertIn(f'#L{first + 1}-L{last})', report)
+
+    def test_reviewed_unrestricted_list_proof_does_not_transfer_to_edited_context(self):
+        rf = '- **[ESPHome]** devices can now receive radio-frequency signals.'
+        mqtt = '- **[MQTT]** now adds a diagnostic view.'
+        frame = '## Highlights\n\nTwo highlights from the release:\n\n'
+        section = f'{frame}{rf}\n{mqtt}'
+        # Audit for this synthetic proof: introduction is editorial only, the RF bullet concerns
+        # reception alone, and the MQTT bullet concerns a diagnostic view alone. There are no
+        # omitted prerequisites or sibling dependencies. Bind that judgement to the whole section.
+        proof = {r.digest(section): (4, 6)}
+        variants = (
+            (section, None),
+            (section + ' Both features are restricted to full-access accounts.',
+             'Both features are restricted to full-access accounts'),
+            (section.replace('Two highlights from the release:', 'Full-access accounts alone can use these:'),
+             'Full-access accounts alone can use these'),
+        )
+        for source, condition in variants:
+            with self.subTest(condition=condition), patch.dict(r.REVIEWED_HIGHLIGHT_LISTS, proof):
+                notes = NOTES.replace('## Backward-incompatible changes',
+                    f'{source}\n\n## Backward-incompatible changes')
+                config = r.Inventory(['esphome', 'mqtt'])
+                observed = []
+
+                def provider(payload):
+                    observed.extend(prompt(payload))
+                    return reply([[item['ref'], 'optional' if item['symbol'] == 'esphome' and
+                                  'optional' in item['allowed'] else 'unknown', 1, len(item['lines'])]
+                                  for item in observed])
+
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                           generate, SHA, MONTH, config)
+                report = r.render(packet, SHA, config, chunks)[1]
+                generate.assert_called_once()
+                offer = next(item for item in observed if item['symbol'] == 'esphome')
+                rf_line = notes.splitlines().index(rf) + 1
+                if condition:
+                    self.assertEqual(offer['allowed'], ['unknown'])
+                    self.assertIn(condition, '\n'.join(offer['lines']))
+                    self.assertIn(f'#L{rf_line - 2}-L{rf_line + 1})', report)
+                    self.assertIn(condition, report)
+                    self.assertNotIn('try receiving a known signal', report)
+                else:
+                    self.assertEqual(offer['lines'], [rf])
+                    self.assertIn(f'#L{rf_line}-L{rf_line})', report)
+                    self.assertIn('try receiving a known signal', report)
+                    self.assertIn('No compatible radio hardware or live device was verified', report)
 
     def test_unknown_voice_timer_advice_cannot_override_source_warning(self):
         # Verbatim excerpts: 320bc56dfa1e5785f54d4f5ce60d95f454fc7968, lines 386 and 847.

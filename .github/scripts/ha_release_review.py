@@ -561,11 +561,15 @@ PANEL_METADATA = re.compile(r'^\[[^\]]+\]:\s*\S|^\(\s*\[(?:@|#|frontend#)|'
 PANEL_DIVIDER = re.compile(r'^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$')
 CODE_FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LIST_MARKER = re.compile(r'^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+')
-# Audited source roles, not permitted wording patterns. In this exact official
-# Integrations section (2026.12.0 website 320bc56d, L242–671), L382 introduces
-# the list editorially and L384–415 are independent labeled highlights (including
-# a weather roundup at L414). Any change anywhere in the parent invalidates this
-# proof; the normal shared-context policy then applies, including to RF.
+# Review ledger for Core 2026.12.0, website 320bc56dfa1e5785f54d4f5ce60d95f454fc7968,
+# source/_posts/2026-12-02-release-202612.markdown, Integrations L242–671.
+# L242–379 cover new integrations and their references; L380–383 introduce the
+# highlights editorially; L416–671 are references and separate integration updates
+# or inventories. None governs the highlights. In L384–415 each bullet states
+# changes and any qualifications for its own named subjects (some group several
+# integrations); no bullet sets a condition for another. In particular L386's RF
+# capability is not limited by the separate Matter/Tuya/Shelly device conditions.
+# Bind the reviewed list interval to the *whole* parent, not a bullet or phrase.
 REVIEWED_HIGHLIGHT_LISTS = {
     'aef1a05d3350c427d2b37b61cffedd6aa2fc00078cc5c92e8e940af7fedcdca9': (142, 174),
 }
@@ -699,22 +703,6 @@ def list_layout(lines, reviewed):
         else:
             shared.add(offset)
     return roots, owners, shared
-
-
-def list_child_scope(lines):
-    """A sibling's extra prose is not independent without an attributable target."""
-    spans = [clause for match in NARRATIVE_SENTENCE.finditer('\n'.join(lines))
-             for clause in re.split(r';[ \t]+', match[0])]
-    if not spans:
-        return False
-    antecedent = ' '.join(spans[0].split())
-    for span in spans[1:]:
-        sentence = re.sub(r'^\s*(?:[-+*]|\d+[.)])\s+', '', span)
-        sentence = ' '.join(sentence.split())
-        if (not NON_EVIDENCE.fullmatch(sentence)
-                and narrative_condition(sentence, antecedent, explicit_target=True) != 'linked'):
-            return False
-    return True
 
 
 def release_units(chunks):
@@ -873,14 +861,10 @@ def prerequisite_target(sentence):
     return None
 
 
-def narrative_condition(sentence, antecedent, *, explicit_target=False):
+def narrative_condition(sentence, antecedent):
     target = prerequisite_target(sentence)
     if target is None:
         return None
-    # In a multi-item list a pronoun is not positive evidence of which item
-    # owns a requirement, even when the prose is part of a particular bullet.
-    if explicit_target and target.casefold().strip().partition(' ')[0] in REFERENTIAL_PRONOUNS:
-        return 'unresolved'
     return condition_role(target, antecedent)
 
 
@@ -991,8 +975,9 @@ def narrative_candidates(doc, start, lines, symbols, reviewed=False):
     # with a lazy wrap), but never use that shortcut to separate siblings.
     lone_wrap = (len(roots) == 1 and roots[0][0] == 0
                  and len(list(NARRATIVE_SENTENCE.finditer('\n'.join(lines)))) == 1)
-    if not reviewed and not lone_wrap and (shared or (len(roots) > 1 and any(
-            not list_child_scope(lines[left:right]) for left, right in ranges))):
+    # A label can identify a claim, but no unreviewed sibling is safe to omit:
+    # restrictions can occur inside any clause, not just in a continuation.
+    if not reviewed and not lone_wrap and (shared or len(roots) > 1):
         return passage_candidates(doc, start, lines, symbols, owners, shared=True)
 
     rows = []
@@ -1008,9 +993,9 @@ def passage_candidates(doc, start, lines, symbols, owners=None, shared=False):
         if claim := narrative_claim(narrative_spans(symbol, kind, source, owners)):
             anchor, left, right, interleaved, unresolved, adverse = claim
             if shared:
-                # The governing range is contiguous, but not every line is
-                # attributable to this finding: cite it without a trial.
-                left, right, interleaved = 0, len(source), True
+                # Quote the whole governing range where safe and short. The
+                # quote documents the change, not that its conditions apply.
+                left, right, interleaved, unresolved = 0, len(source), False, True
             first = start + source.count('\n', 0, left)
             passage = source[left:right].split('\n')
             candidate = (doc, first, first + len(passage) - 1, '', passage, symbol, kind)
