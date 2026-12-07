@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
 import hashlib
 import html
 import http.client
@@ -705,6 +706,53 @@ def list_layout(lines, reviewed):
     return roots, owners, shared
 
 
+@dataclass(frozen=True)
+class NarrativeSource:
+    # Original body coordinates and text, not reconstructed from the selected claim.
+    start: int
+    raw: tuple[str, ...]
+    prose: tuple[str, ...]
+    heading: str
+    heading_line: int
+    audited: tuple[int, int] | None = None
+
+
+def advice_evidence(focal, governing):
+    """One authority rule for narrative advice, independent of model selection."""
+    if governing is None:
+        return focal  # Structured changelog entries and explicitly scoped details entries.
+    doc, first, last, heading, claim, symbol, kind = focal
+    start = governing.start
+    end = start + len(governing.raw) - 1
+    if governing.audited:
+        left, right = governing.audited
+        roots, _, _ = list_layout(governing.raw[left:right], reviewed=True)
+        starts = [left + root[0] for root in roots]
+        for a, b in zip(starts, [*starts[1:], right]):
+            item = governing.raw[a:b]
+            while item and not item[-1].strip():
+                item = item[:-1]
+            item_start, item_end = start + a, start + a + len(item) - 1
+            if item_start <= first <= last <= item_end and first == item_start:
+                # The section audit accounts for siblings, not omissions inside this item.
+                # Keep the entire item (including an inline continuation or credit).
+                if len(item) > 8 or not public_excerpt(item):
+                    kind = 'citation-only-narrative'
+                return doc, item_start, item_end, heading, list(item), symbol, kind
+    if ((first, last) == (start, end) and claim
+            and all(a.strip() == b.strip() for a, b in zip(claim, governing.raw, strict=True))
+            and (not governing.heading or public_excerpt([governing.heading]))
+            and kind != 'citation-only-narrative'):
+        return focal  # The full attributable passage is present; retain its existing qualifiers.
+    # The parser can locate a subject; it cannot prove that omitted wording is unrelated.
+    # Keep the entire citation. Never quote masked text as a release claim.
+    prose = list(governing.prose)
+    masked = any(raw.strip() and not line for raw, line in zip(governing.raw, prose, strict=True))
+    kind = ('unresolved-narrative' if len(prose) <= 8 and not masked and public_excerpt(prose)
+            else 'citation-only-narrative')
+    return doc, start, end, heading, prose, symbol, kind
+
+
 def release_units(chunks):
     group = ''
     fence = ''
@@ -717,7 +765,7 @@ def release_units(chunks):
                 elif doc == 'changes' and line.startswith('##### '):
                     group = line[6:].strip()
                 if re.match(CHANGE_ENTRY, line):
-                    yield doc, number, number, group, [line], False
+                    yield doc, number, number, group, [line], None
             continue
         if text.startswith('---\n'):
             continue  # Front matter and introductory page metadata are not change evidence.
@@ -739,15 +787,31 @@ def release_units(chunks):
                 changes = list(panel_changes(original[first:last], start + first))
                 require(changes or not heading, 'Breaking panel contains no substantive change evidence')
                 for left, right, lines in changes:
-                    yield doc, left, right, context, lines, False
+                    yield doc, left, right, context, lines, None
         else:
             reviewed = REVIEWED_HIGHLIGHT_LISTS.get(digest(text))
+            original = text.split('\n')
+            section_heading = original[0] if re.match(r'^#{1,2}\s', original[0]) else ''
+            # Capture the body before selection. Its first top-level heading is
+            # supplied separately; subordinate headings remain in the body.
+            first_body = int(bool(section_heading))
+            while first_body < len(original) and not original[first_body].strip():
+                first_body += 1
+            last_body = len(original)
+            while last_body > first_body and not original[last_body - 1].strip():
+                last_body -= 1
+            source = NarrativeSource(start + first_body, tuple(original[first_body:last_body]),
+                                     tuple(prose[first_body:last_body]), section_heading, start)
             segments = ([(0, reviewed[0], False), (*reviewed, True), (reviewed[1], len(prose), False)]
                         if reviewed else [(0, len(prose), False)])
             for left, right, independent in segments:
                 cuts = {i - left for i in boundaries if left <= i < right}
                 for first, last, lines in narrative_passages(prose[left:right], cuts, start + left):
-                    yield doc, first, last, heading, lines, independent
+                    # Only the audit's exact interval may use its sibling-separation proof.
+                    scope = (NarrativeSource(source.start, source.raw, source.prose, source.heading, source.heading_line,
+                                             (left - first_body, right - first_body))
+                             if independent else source)
+                    yield doc, first, last, heading, lines, scope
 
 
 def mentions(symbol, text):
@@ -1011,11 +1075,11 @@ def passage_candidates(doc, start, lines, symbols, owners=None, shared=False):
     return [row for _, row in sorted(rows, key=lambda entry: entry[0])]
 
 
-def candidate_evidence(config, chunks):
+def candidate_matches(config, chunks):
     config = as_inventory(config)
     public_domains = set(config.names) & (ROOT_HINTS | PACKAGE_HINTS | EXTERNAL_HINTS)
     candidates = []
-    for doc, start, end, heading, lines, reviewed in release_units(chunks):
+    for doc, start, end, heading, lines, governing in release_units(chunks):
         text = '\n'.join(lines)
         title = panel_title(heading)
         group = heading if doc == 'changes' else ''
@@ -1023,7 +1087,7 @@ def candidate_evidence(config, chunks):
         if title and panel_audience(lines[0]):
             # These statements explicitly address an app audience rather than the panel's integration.
             # A matching integration hint is not evidence of app installation or authorship.
-            candidates.append((doc, start, end, heading, lines, 'unmapped', 'unmapped'))
+            candidates.append(((doc, start, end, heading, lines, 'unmapped', 'unmapped'), None))
             continue
         exact = {symbol for symbol in ACTION_FIELDS if mentions(symbol, scope)
                  and (not (title or group) or subject_matches(symbol.split('.')[0], scope, title=title, group=group))}
@@ -1035,17 +1099,23 @@ def candidate_evidence(config, chunks):
                 symbols.append((name, kind))
         if doc == 'notes' and not title and not heading:
             symbols.extend((feature, 'feature') for feature in FEATURES)
-            candidates.extend(narrative_candidates(doc, start, lines, symbols, reviewed))
+            candidates.extend((candidate, governing) for candidate in
+                              narrative_candidates(doc, start, lines, symbols,
+                                                   governing is not None and governing.audited is not None))
             continue
         if not symbols and title and re.match(BREAKING_HEADING + r'\n', heading):
             if config.external and re.match(r'Custom integrations\b', title, re.IGNORECASE):
                 symbols.append(('custom integrations', 'custom-api'))
             else:
                 symbols.append(('unmapped', 'unmapped'))
-        candidates.extend((doc, start, end, heading, lines, symbol, kind) for symbol, kind in symbols)
+        candidates.extend(((doc, start, end, heading, lines, symbol, kind), None) for symbol, kind in symbols)
     require(len(candidates) <= MAX_CANDIDATES,
             'Candidate limit exceeded; no complete review can be published')
     return candidates
+
+
+def candidate_evidence(config, chunks):
+    return [advice_evidence(*match) for match in candidate_matches(config, chunks)]
 
 
 def is_breaking(candidate):
@@ -1146,12 +1216,14 @@ def validate_findings(rows, candidates):
 
 
 def model_findings(generate, config, chunks):
-    candidates = candidate_evidence(config, chunks)
-    # Long deferred passages cannot yield excerpts. Keep their range in the
-    # one-call protocol without sending prose the provider cannot act on.
+    matches = candidate_matches(config, chunks)
+    candidates = [advice_evidence(*match) for match in matches]
+    # Citation-only passages keep their range in the one-call protocol without
+    # sending prose the provider cannot act on.
     annotated = [{'ref': ref, 'source': DOC_NAMES[doc], 'context': heading,
+                  **({'section_heading': matches[ref - 1][1].heading} if matches[ref - 1][1] else {}),
                   'lines': (['Source retained for manual review.'] + [''] * (len(lines) - 1)
-                            if kind == 'citation-only-narrative' and len(lines) > 8 else lines),
+                            if kind == 'citation-only-narrative' else lines),
                   'symbol': symbol, 'evidence_kind': kind, 'fields_to_check': ACTION_FIELDS.get(symbol, ()),
                   'allowed': sorted(allowed_dispositions(candidate))}
                  for ref, candidate in enumerate(candidates, 1)
@@ -1177,7 +1249,7 @@ def model_findings(generate, config, chunks):
             'name it in the excerpt unless its official changelog group or details panel identifies it. '
             'For a details-panel change, start the excerpt at line 1 unless selecting a specific action, '
             'migration or rollback passage; the report also cites the full entry with its continuations. '
-            'For ordinary narrative, cite the entire offered range. Long citation-only passages use a placeholder '
+            'For ordinary narrative, cite the entire offered range. Citation-only passages use a placeholder '
             'at line 1; select unknown and use line 1 through the final array position, including blank lines. '
             'For unresolved, citation-only or adverse narrative, select unknown, not trial advice. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
@@ -1357,8 +1429,9 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
                     'the cited limitation before upgrading. Test a supported alternative and any dependent '
                     'automations on a test device. No receiver or live dependency was verified.')
         if rf_effect == 'addition':
-            return (where + 'If your ESPHome hardware meets the documented receiver prerequisites and you have a '
-                    'compatible remote or sensor, try receiving a known signal on a test device and check that Home Assistant sees it. '
+            return (where + 'If you meet the cited requirements and your ESPHome hardware meets the documented '
+                    'receiver prerequisites, use a compatible remote or sensor to try receiving a known signal '
+                    'on a test device and check that Home Assistant sees it. '
                     'No compatible radio hardware or live device was verified.')
         return (where + 'Verify what changed for your receiver and device versions before deciding whether to '
                 'test or migrate. No receiver or live dependency was verified.')
@@ -1411,13 +1484,21 @@ def render(packet, sha, config, chunks):
         lines.append('Findings use the initial monthly release sections, not later patch sections.')
         lines.append('Highlights without an attributable change statement were not assessed for applicability. '
                      f'They remain for [manual review in the complete official notes]({urls["notes"]}).')
-    candidates = candidate_evidence(config, chunks)
+    matches = candidate_matches(config, chunks)
+    candidates = [advice_evidence(*match) for match in matches]
     findings = validate_findings(packet['findings'], candidates)
     grouped = {kind: [] for kind in DISPOSITIONS if kind != 'none'}
     unmatched = []
     none = 0
     for ref, disposition, first, last in findings:
-        candidate = candidates[ref - 1]
+        # Reapply the source policy at final dispatch, not just in the offer.
+        focal, governing = matches[ref - 1]
+        candidate = advice_evidence(focal, governing)
+        if governing is not None:
+            if allowed_dispositions(candidate) == {'unknown'}:
+                disposition = 'unknown'
+            if disposition != 'none':
+                first, last = 1, len(candidate[4])
         rf_effect = (None if candidate[-1] in ('unresolved-narrative', 'citation-only-narrative')
                      else esphome_rf_effect(candidate))
         if rf_effect == 'removal':
@@ -1445,6 +1526,9 @@ def render(packet, sha, config, chunks):
             project = 'frontend' if pr[1] else 'core'
             reference += f' · [change #{pr[2]}](https://github.com/home-assistant/{project}/pull/{pr[2]})'
         label = 'Public source excerpt' if excerpt else 'Read the cited source; no safe short excerpt was available'
+        if governing is not None and governing.heading and not governing.audited:
+            if section_heading := public_excerpt([governing.heading]):
+                label = f'Section: [“{section_heading}”]({urls[doc]}#L{governing.heading_line}). {label}'
         subject = f'`{symbol}`'
         audience = ''
         if kind in ('unmapped', 'custom-api') and (panel := panel_title(heading)):

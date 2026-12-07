@@ -393,12 +393,14 @@ script sample:
             self.assertEqual([candidate[-2] for candidate in candidates], ['mqtt'])
             lines = candidates[0][4]
             mqtt_line = next(n for n, line in enumerate(lines, 1) if 'MQTT discovery' in line)
-            self.assertEqual(r.validate_findings([[1, 'after', mqtt_line, mqtt_line]], candidates),
-                             [[1, 'after', mqtt_line, mqtt_line]])
+            self.assertEqual(r.validate_findings([[1, 'unknown', 1, len(lines)]], candidates),
+                             [[1, 'unknown', 1, len(lines)]])
+            with self.assertRaisesRegex(r.Closed, 'disposition is not allowed'):
+                r.validate_findings([[1, 'after', mqtt_line, mqtt_line]], candidates)
             for number, line in enumerate(lines, 1):
                 if 'weather tile' in line:
-                    with self.assertRaisesRegex(r.Closed, 'excerpt does not name'):
-                        r.validate_findings([[1, 'after', number, number]], candidates)
+                    with self.assertRaisesRegex(r.Closed, 'claim span'):
+                        r.validate_findings([[1, 'unknown', number, number]], candidates)
 
     def test_issue_body_limit_does_not_truncate(self):
         packet, chunks = analyse()
@@ -453,16 +455,17 @@ script sample:
                 '## Energy settings\n{% my config_energy title="**Settings** > **Energy**" %} now lists unassigned meters in your Energy dashboard.\n\n'
                 '## MCP\n'
                 'Set the Model Context Protocol server to expose read-only tools.')
-        candidates = r.candidate_evidence(r.Inventory(['discord']), [('notes', 1, 15, text)])
+        matches = r.candidate_matches(r.Inventory(['discord']), [('notes', 1, 15, text)])
+        candidates = [focal for focal, _ in matches]
         self.assertEqual([(row[1], row[-2]) for row in candidates], [(9, 'discord'), (12, 'energy'), (15, 'mcp')])
 
     def test_narrative_excerpt_must_contain_the_change_not_just_the_example(self):
         text = ('The Energy dashboard adds a comparison view.\n'
                 'For example: “What does my Energy dashboard show?”')
         candidates = r.candidate_evidence(r.Inventory([]), [('notes', 1, 2, text)])
-        self.assertEqual(r.validate_findings([[1, 'optional', 1, 1]], candidates), [[1, 'optional', 1, 1]])
-        with self.assertRaisesRegex(r.Closed, 'excerpt is outside'):
-            r.validate_findings([[1, 'optional', 2, 2]], candidates)
+        self.assertEqual(r.validate_findings([[1, 'unknown', 1, 2]], candidates), [[1, 'unknown', 1, 2]])
+        with self.assertRaisesRegex(r.Closed, 'claim span'):
+            r.validate_findings([[1, 'unknown', 2, 2]], candidates)
 
     def test_narrative_quotes_questions_and_fenced_examples_are_not_changes(self):
         text = ('The Energy dashboard can now compare months?\n\n'
@@ -470,8 +473,8 @@ script sample:
                 '```text\n\nThe Energy dashboard now calculates next year’s costs.\n```\n\n'
                 '## Actual change\n'
                 'The Energy dashboard adds a view for this month.')
-        self.assertEqual([row[1] for row in r.candidate_evidence(r.Inventory([]),
-                                                               [('notes', 1, 11, text)])], [11])
+        self.assertEqual([row[1] for row, _ in r.candidate_matches(r.Inventory([]),
+                                                                 [('notes', 1, 11, text)])], [11])
 
     def test_narrative_compound_subject_preserves_wrapped_capability(self):
         text = ('- **[ESPHome]** devices can now receive radio frequency signals,\n'
@@ -491,19 +494,20 @@ script sample:
                 '`Energy dashboard` now disables usage.\n\n'
                 '`Energy dashboard now corrupts data.`\n\n## Actual change\n'
                 'The Energy dashboard adds a comparison view.')
-        candidates = r.candidate_evidence(r.Inventory([]), [('notes', 1, 15, text)])
+        candidates = [focal for focal, _ in r.candidate_matches(r.Inventory([]), [('notes', 1, 15, text)])]
         self.assertEqual([(c[1], c[-2]) for c in candidates], [(15, 'energy')])
 
-    def test_narrative_prompt_and_report_exclude_adjacent_unsupported_passages(self):
+    def test_narrative_prompt_and_report_do_not_quote_mixed_unsupported_passage(self):
         note = ('The Energy dashboard adds a usage view. The Discord integration now reconnects automatically.\n'
                 '> The Energy dashboard now disables all meters.\n')
         notes = NOTES.replace('## Backward-incompatible changes', '## Usage view\n' + note + '\n## Backward-incompatible changes')
 
-        def rows(payload, end):
+        def rows(payload, start):
             evidence = prompt(payload)
             result = [[item['ref'], 'none', 0, 0] for item in evidence]
-            item, = [item for item in evidence if 'usage view' in ' '.join(item['lines'])]
-            result[item['ref'] - 1] = [item['ref'], 'optional', 1, end]
+            item, = [item for item in evidence if item.get('section_heading') == '## Usage view']
+            self.assertEqual(item['allowed'], ['unknown'])
+            result[item['ref'] - 1] = [item['ref'], 'unknown', start, 2]
             return reply(result)
 
         raw = lambda path: notes if '/_posts/' in path else LOG
@@ -517,19 +521,23 @@ script sample:
 
         packet, chunks = analyse(raw=raw, provider=provider)
         report = r.render(packet, SHA, CONF, chunks)[1]
-        self.assertIn('adds a usage view', report)
+        first = notes.splitlines().index(note.splitlines()[0]) + 1
+        self.assertIn(f'#L{first}-L{first + 1}', report)
+        self.assertIn('No trial recommended for this item', report)
         self.assertIn('manual review', report)
         for text in ('disables all meters', 'Discord integration'):
             self.assertNotIn(text, report)
 
-    def test_narrative_claim_keeps_linked_access_condition_but_not_unrelated_prose(self):
+    def test_narrative_claim_keeps_linked_access_condition_in_independent_section(self):
         note = ('The Energy dashboard now adds a comparison view.\n'
                 'Only administrators can enable it.\n'
                 'This view requires a configured meter.\n'
                 'To stream the unrelated camera feed, a firmware update is required.\n'
                 'Only editors can access the unrelated weather tile.\n'
                 '> Only guests can access the quoted example.\n')
-        notes = NOTES.replace('## Backward-incompatible changes', '## Comparison view\n' + note + '\n## Backward-incompatible changes')
+        notes = NOTES.replace('## Backward-incompatible changes', '## Comparison view\n'
+                              + '\n'.join(note.splitlines()[:3]) + '\n\n## Other features\n'
+                              + '\n'.join(note.splitlines()[3:]) + '\n\n## Backward-incompatible changes')
         raw = lambda path: notes if '/_posts/' in path else LOG
 
         def provider(payload, shorten=False):
@@ -574,7 +582,7 @@ script sample:
             with self.subTest(condition=condition):
                 other = 'To use the unrelated weather tile, an account is required.'
                 notes = NOTES.replace('## Backward-incompatible changes',
-                    f'## First feature\n{claim}\n{condition}\n{other}\n> To use it, you must ask a guest.\n\n'
+                    f'## First feature\n{claim}\n{condition}\n\n## Other features\n{other}\n> To use it, you must ask a guest.\n\n'
                     '## Meter view\nThe Energy dashboard now adds a meter view.\n\n## Backward-incompatible changes')
                 raw = lambda path: notes if '/_posts/' in path else LOG
                 config = r.Inventory(['esphome'])
@@ -782,6 +790,51 @@ script sample:
                     self.assertEqual(offers['esphome']['lines'], [rf])
                     self.assertIn('try receiving a known signal', report)
 
+    def test_trial_authority_does_not_follow_a_plain_prose_focal_claim(self):
+        claim = 'ESPHome devices can now receive radio-frequency signals.'
+        sibling = 'MQTT now adds a diagnostic view'
+        restriction = 'access to both features is reserved for administrators'
+        for prefix in ('', '- '):
+            for tail in (f', and {restriction}.', f' ({restriction}).',
+                         f'. {restriction.capitalize()}.', '.'):
+                with self.subTest(prefix=prefix, tail=tail):
+                    passage = f'{prefix}{claim}\n{prefix}{sibling}{tail}'
+                    notes = NOTES.replace('## Backward-incompatible changes',
+                        f'## Highlights\n\n{passage}\n\n## Backward-incompatible changes')
+                    config = r.Inventory(['esphome', 'mqtt'])
+                    offers = []
+
+                    def provider(payload):
+                        offers.extend(prompt(payload))
+                        return reply([[item['ref'], 'unknown', 1, len(item['lines'])]
+                                      for item in offers])
+
+                    generate = Mock(side_effect=provider)
+                    packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                               generate, SHA, MONTH, config)
+                    report = r.render(packet, SHA, config, chunks)[1]
+                    generate.assert_called_once()
+                    offer = next(o for o in offers if o['symbol'] == 'esphome')
+                    self.assertEqual(offer['lines'], passage.splitlines())
+                    self.assertEqual(offer['allowed'], ['unknown'])
+                    first = notes.splitlines().index(prefix + claim) + 1
+                    self.assertIn(f'#L{first}-L{first + 1})', report)
+                    self.assertIn('No trial recommended', report)
+                    self.assertNotIn('try receiving a known signal', report)
+                    if restriction in tail.lower():
+                        self.assertIn(restriction, report.lower())
+                    for forced in ([offer['ref'], 'optional', 1, 2],
+                                   [offer['ref'], 'unknown', 1, 1]):
+                        changed = [forced if row[0] == offer['ref'] else row for row in packet['findings']]
+                        with self.assertRaises(r.Closed):
+                            r.render(dict(packet, findings=changed), SHA, config, chunks)
+                    # Exercise the final boundary independently of packet validation.
+                    with patch.object(r, 'validate_findings', return_value=[[offer['ref'], 'optional', 1, 1]]):
+                        defended = r.render(packet, SHA, config, chunks)[1]
+                    self.assertIn(f'#L{first}-L{first + 1})', defended)
+                    self.assertIn('No trial recommended', defended)
+                    self.assertNotIn('try receiving a known signal', defended)
+
     def test_reviewed_unrestricted_list_proof_does_not_transfer_to_edited_context(self):
         rf = '- **[ESPHome]** devices can now receive radio-frequency signals.'
         mqtt = '- **[MQTT]** now adds a diagnostic view.'
@@ -831,13 +884,13 @@ script sample:
                     self.assertIn('No compatible radio hardware or live device was verified', report)
 
     def test_unknown_voice_timer_advice_cannot_override_source_warning(self):
-        # Verbatim excerpts: 320bc56dfa1e5785f54d4f5ce60d95f454fc7968, lines 386 and 847.
+        # Text from 320bc56dfa1e5785f54d4f5ce60d95f454fc7968, lines 386 and 847; RF credit omitted.
         timer = ("Timers set by voice on ESPHome voice satellites now belong to the satellite's timer list entity. "
                  "Reloading the ESPHome integration now clears its active and paused timers. Avoid reloading while "
                  "timers are running, or set them again after the reload. As before, timers are kept in memory only "
                  "and are lost when Home Assistant restarts.")
         rf = ('- **[ESPHome]** devices can now receive radio frequency signals as well, so a handheld remote or '
-              'a 433 MHz sensor can reach Home Assistant through an ESPHome device. Thanks, [@abmantis]!')
+              'a 433 MHz sensor can reach Home Assistant through an ESPHome device.')
         notes = NOTES.replace('## Backward-incompatible changes\n{% details "MQTT" %}',
             f'## Highlights\n{rf}\n\n## Backward-incompatible changes\n{{% details "ESPHome" %}}').replace(
             'MQTT action `mqtt.publish` now rejects retained messages with an empty payload.\n'
@@ -869,17 +922,17 @@ script sample:
             notes = NOTES.replace('## Backward-incompatible changes',
                 f'## Usage view\n{claim}\n{middle}\n{end}\n\n## Backward-incompatible changes')
             raw = lambda path: notes if '/_posts/' in path else LOG
+            long = '\n' in middle
 
             def provider(payload):
                 rows = []
                 for item in prompt(payload):
-                    if item['evidence_kind'] == 'citation-only-narrative':
-                        self.assertEqual(item['allowed'], ['unknown'])
-                        if len(item['lines']) <= 8:
-                            self.assertEqual(item['lines'][-1], end)
-                        else:
+                    if item['allowed'] == ['unknown']:
+                        if long:
                             self.assertEqual(item['lines'][0], 'Source retained for manual review.')
                             self.assertNotIn(end, item['lines'])
+                        else:
+                            self.assertEqual(item['lines'], [claim, middle, end])
                         rows.append([item['ref'], 'unknown', 1, len(item['lines'])])
                     else:
                         rows.append([item['ref'], 'none', 0, 0])
@@ -891,8 +944,11 @@ script sample:
             last = notes.splitlines().index(end) + 1
             self.assertIn(f'#L{first}-L{last}', report)
             self.assertIn('No trial recommended for this item', report)
-            self.assertNotIn(end, report)
-            self.assertNotIn(claim, report)
+            if long:
+                self.assertNotIn(end, report)
+                self.assertNotIn(claim, report)
+            else:
+                self.assertIn(f'{claim} {middle} {end}', report)
 
     def test_an_energy_removal_cannot_be_dismissed_or_rendered_as_a_trial(self):
         claim = 'The Energy dashboard no longer compares solar and battery views.'
@@ -957,7 +1013,7 @@ script sample:
         for change, disposition, expected in cases:
             with self.subTest(change=change, disposition=disposition):
                 notes = NOTES.replace('## Backward-incompatible changes',
-                    f'ESPHome devices {change}.\n\n## Backward-incompatible changes')
+                    f'## Receiver support\nESPHome devices {change}.\n\n## Backward-incompatible changes')
                 raw = lambda path: notes if '/_posts/' in path else LOG
 
                 def provider(payload):
@@ -987,13 +1043,13 @@ script sample:
 
     def test_feature_excerpt_cannot_cite_only_heading_or_another_feature(self):
         chunks = [('notes', 1, 3, '## Energy dashboard\nMQTT discovery now reconnects.\nThe Energy dashboard adds a comparison view.')]
-        generate = Mock(return_value=reply([[1, 'optional', 1, 1]]))
-        self.assertEqual(r.model_findings(generate, r.Inventory([]), chunks), [[1, 'optional', 1, 1]])
-        self.assertEqual(prompt(generate.call_args.args[0])[0]['lines'], ['The Energy dashboard adds a comparison view.'])
-        self.assertEqual(r.candidate_evidence(r.Inventory([]), chunks)[0][1:3], (3, 3))
-        for ref in (2, 3):
-            with self.assertRaisesRegex(r.Closed, 'excerpt is outside'):
-                r.model_findings(Mock(return_value=reply([[1, 'optional', ref, ref]])), r.Inventory([]), chunks)
+        generate = Mock(return_value=reply([[1, 'unknown', 1, 2]]))
+        self.assertEqual(r.model_findings(generate, r.Inventory([]), chunks), [[1, 'unknown', 1, 2]])
+        self.assertEqual(prompt(generate.call_args.args[0])[0]['allowed'], ['unknown'])
+        self.assertEqual(r.candidate_evidence(r.Inventory([]), chunks)[0][1:3], (2, 3))
+        for ref in (1, 2, 3):
+            with self.assertRaisesRegex(r.Closed, 'excerpt'):
+                r.model_findings(Mock(return_value=reply([[1, 'unknown', ref, ref]])), r.Inventory([]), chunks)
 
 
 class ChangeUnitLedger(unittest.TestCase):
