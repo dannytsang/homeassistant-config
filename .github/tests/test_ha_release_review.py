@@ -449,11 +449,12 @@ script sample:
         text = ('## Highlights\nOur Discord server is now open to everyone.\n\n'
                 'Or: “Is my home battery set up right in the Energy dashboard?”\n\n'
                 'The AI assistant can now change your Energy dashboard settings.\n\n'
-                'The Discord integration now reconnects automatically.\n\n'
-                '{% my config_energy title="**Settings** > **Energy**" %} now lists unassigned meters in your Energy dashboard.\n\n'
+                '## Discord integration\nThe Discord integration now reconnects automatically.\n\n'
+                '## Energy settings\n{% my config_energy title="**Settings** > **Energy**" %} now lists unassigned meters in your Energy dashboard.\n\n'
+                '## MCP\n'
                 'Set the Model Context Protocol server to expose read-only tools.')
-        candidates = r.candidate_evidence(r.Inventory(['discord']), [('notes', 1, 12, text)])
-        self.assertEqual([(row[1], row[-2]) for row in candidates], [(8, 'discord'), (10, 'energy'), (12, 'mcp')])
+        candidates = r.candidate_evidence(r.Inventory(['discord']), [('notes', 1, 15, text)])
+        self.assertEqual([(row[1], row[-2]) for row in candidates], [(9, 'discord'), (12, 'energy'), (15, 'mcp')])
 
     def test_narrative_excerpt_must_contain_the_change_not_just_the_example(self):
         text = ('The Energy dashboard adds a comparison view.\n'
@@ -467,9 +468,10 @@ script sample:
         text = ('The Energy dashboard can now compare months?\n\n'
                 '> The Energy dashboard now shows yearly totals.\n\n'
                 '```text\n\nThe Energy dashboard now calculates next year’s costs.\n```\n\n'
+                '## Actual change\n'
                 'The Energy dashboard adds a view for this month.')
         self.assertEqual([row[1] for row in r.candidate_evidence(r.Inventory([]),
-                                                               [('notes', 1, 10, text)])], [10])
+                                                               [('notes', 1, 11, text)])], [11])
 
     def test_narrative_compound_subject_preserves_wrapped_capability(self):
         text = ('- **[ESPHome]** devices can now receive radio frequency signals,\n'
@@ -487,15 +489,15 @@ script sample:
                 '> An example follows:\n'
                 'Energy dashboard now ignores sensors.\n\n'
                 '`Energy dashboard` now disables usage.\n\n'
-                '`Energy dashboard now corrupts data.`\n\n'
+                '`Energy dashboard now corrupts data.`\n\n## Actual change\n'
                 'The Energy dashboard adds a comparison view.')
-        candidates = r.candidate_evidence(r.Inventory([]), [('notes', 1, 14, text)])
-        self.assertEqual([(c[1], c[-2]) for c in candidates], [(14, 'energy')])
+        candidates = r.candidate_evidence(r.Inventory([]), [('notes', 1, 15, text)])
+        self.assertEqual([(c[1], c[-2]) for c in candidates], [(15, 'energy')])
 
     def test_narrative_prompt_and_report_exclude_adjacent_unsupported_passages(self):
         note = ('The Energy dashboard adds a usage view. The Discord integration now reconnects automatically.\n'
                 '> The Energy dashboard now disables all meters.\n')
-        notes = NOTES.replace('## Backward-incompatible changes', note + '\n## Backward-incompatible changes')
+        notes = NOTES.replace('## Backward-incompatible changes', '## Usage view\n' + note + '\n## Backward-incompatible changes')
 
         def rows(payload, end):
             evidence = prompt(payload)
@@ -527,7 +529,7 @@ script sample:
                 'To stream the unrelated camera feed, a firmware update is required.\n'
                 'Only editors can access the unrelated weather tile.\n'
                 '> Only guests can access the quoted example.\n')
-        notes = NOTES.replace('## Backward-incompatible changes', note + '\n## Backward-incompatible changes')
+        notes = NOTES.replace('## Backward-incompatible changes', '## Comparison view\n' + note + '\n## Backward-incompatible changes')
         raw = lambda path: notes if '/_posts/' in path else LOG
 
         def provider(payload, shorten=False):
@@ -572,8 +574,8 @@ script sample:
             with self.subTest(condition=condition):
                 other = 'To use the unrelated weather tile, an account is required.'
                 notes = NOTES.replace('## Backward-incompatible changes',
-                    f'{claim}\n{condition}\n{other}\n> To use it, you must ask a guest.\n\n'
-                    'The Energy dashboard now adds a meter view.\n\n## Backward-incompatible changes')
+                    f'## First feature\n{claim}\n{condition}\n{other}\n> To use it, you must ask a guest.\n\n'
+                    '## Meter view\nThe Energy dashboard now adds a meter view.\n\n## Backward-incompatible changes')
                 raw = lambda path: notes if '/_posts/' in path else LOG
                 config = r.Inventory(['esphome'])
 
@@ -621,7 +623,7 @@ script sample:
             with self.subTest(condition=condition):
                 notes = NOTES.replace('## Backward-incompatible changes',
                     f'## Comparison view\n{claim}{separator}{condition}\n\n'
-                    f'## Highlights\n{rf}\n\nOur Discord server is now open to everyone.\n\n'
+                    f'## Highlights\n{rf}\n\n## Community\nOur Discord server is now open to everyone.\n\n'
                     '> The Energy dashboard now disables all meters.\n\n## Backward-incompatible changes')
                 raw = lambda path: notes if '/_posts/' in path else LOG
 
@@ -666,6 +668,77 @@ script sample:
         self.assertEqual(candidate[4], [text])
         self.assertEqual(r.allowed_dispositions(candidate), {'unknown'})
 
+    def test_shared_and_subordinate_requirements_cannot_escape_the_offer(self):
+        claim = 'The Energy dashboard now adds a sample comparison view.'
+        shared = 'The Energy dashboard now adds a usage view.'
+        for tail, limit in (
+            (f'\n{shared}\n', 'Access to both views is reserved for administrators.'),
+            ('\n\n### Requirements\n\n', 'Access to the sample comparison view is reserved for administrators.'),
+            (f'\n\n{shared}\n\n#### Who can use these?\n\n', 'Both are available to full-access accounts.'),
+        ):
+            with self.subTest(tail=tail):
+                notes = NOTES.replace('## Backward-incompatible changes',
+                    f'## Comparison\n{claim}{tail}{limit}\n\n## Backward-incompatible changes')
+                first = notes.splitlines().index(claim) + 1
+                last = notes.splitlines().index(limit) + 1
+                offered = []
+
+                def provider(payload):
+                    rows = []
+                    for item in prompt(payload):
+                        text = '\n'.join(item['lines'])
+                        target = claim in text or shared in text
+                        if target:
+                            offered.append((text, item['allowed']))
+                        choice = ('optional' if target and 'optional' in item['allowed'] else
+                                  'none' if 'none' in item['allowed'] else 'unknown')
+                        rows.append([item['ref'], choice, *([0, 0] if choice == 'none' else
+                                                           [1, len(item['lines'])])])
+                    return reply(rows)
+
+                generate = Mock(side_effect=provider)
+                packet, chunks = analyse(provider=generate, raw=lambda p: notes if '/_posts/' in p else LOG)
+                report = r.render(packet, SHA, CONF, chunks)[1]
+                generate.assert_called_once()
+                self.assertTrue(offered)
+                for text, allowed in offered:
+                    self.assertIn(limit, text)
+                    self.assertEqual(allowed, ['unknown'])
+                self.assertIn(f'#L{first}-L{last}', report)
+                self.assertIn('No trial recommended for this item', report)
+                self.assertNotIn('try the documented feature', report)
+
+    def test_unknown_voice_timer_advice_cannot_override_source_warning(self):
+        # Verbatim excerpts: 320bc56dfa1e5785f54d4f5ce60d95f454fc7968, lines 386 and 847.
+        timer = ("Timers set by voice on ESPHome voice satellites now belong to the satellite's timer list entity. "
+                 "Reloading the ESPHome integration now clears its active and paused timers. Avoid reloading while "
+                 "timers are running, or set them again after the reload. As before, timers are kept in memory only "
+                 "and are lost when Home Assistant restarts.")
+        rf = ('- **[ESPHome]** devices can now receive radio frequency signals as well, so a handheld remote or '
+              'a 433 MHz sensor can reach Home Assistant through an ESPHome device. Thanks, [@abmantis]!')
+        notes = NOTES.replace('## Backward-incompatible changes\n{% details "MQTT" %}',
+            f'## Highlights\n{rf}\n\n## Backward-incompatible changes\n{{% details "ESPHome" %}}').replace(
+            'MQTT action `mqtt.publish` now rejects retained messages with an empty payload.\n'
+            'Existing calls with a nonempty payload are unaffected.', timer)
+        config = r.Inventory(['esphome'], {'esphome': [('packages/integrations/esphome.yaml', 1)]})
+
+        def provider(payload):
+            return reply([[item['ref'], 'optional' if 'devices can now receive radio frequency signals' in
+                           ' '.join(item['lines']) else 'unknown', 1, len(item['lines'])]
+                          for item in prompt(payload)])
+
+        generate = Mock(side_effect=provider)
+        packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                   generate, SHA, MONTH, config)
+        report = r.render(packet, SHA, config, chunks)[1]
+        generate.assert_called_once()
+        self.assertIn('try receiving a known signal', report)
+        self.assertIn('No compatible radio hardware or live device was verified', report)
+        unresolved = report.split('### Applicability unresolved', 1)[1]
+        self.assertIn('Avoid reloading while timers are running', unresolved)
+        self.assertIn('No trial recommended for this item', unresolved)
+        self.assertNotIn('reload the integration on a test instance', report)
+
     def test_interleaved_or_long_passage_is_cited_without_a_partial_excerpt(self):
         claim = 'The Energy dashboard adds a usage view.'
         end = 'Availability varies by the selected account.'
@@ -678,9 +751,13 @@ script sample:
             def provider(payload):
                 rows = []
                 for item in prompt(payload):
-                    if claim in item['lines']:
+                    if item['evidence_kind'] == 'citation-only-narrative':
                         self.assertEqual(item['allowed'], ['unknown'])
-                        self.assertEqual(item['lines'][-1], end)
+                        if len(item['lines']) <= 8:
+                            self.assertEqual(item['lines'][-1], end)
+                        else:
+                            self.assertEqual(item['lines'][0], 'Source retained for manual review.')
+                            self.assertNotIn(end, item['lines'])
                         rows.append([item['ref'], 'unknown', 1, len(item['lines'])])
                     else:
                         rows.append([item['ref'], 'none', 0, 0])
@@ -714,7 +791,7 @@ script sample:
         claim = 'ESPHome devices can now receive radio-frequency signals.'
         condition = 'To receive them, you must use a receiver whose supported models are ' + 'listed ' * 150 + '.'
         notes = NOTES.replace('## Backward-incompatible changes',
-            f'{claim}\n{condition}\n\n## Backward-incompatible changes')
+            f'## Receiver support\n{claim}\n{condition}\n\n## Backward-incompatible changes')
         config = r.Inventory(['esphome'])
 
         def provider(payload):
@@ -745,6 +822,10 @@ script sample:
              'If your setup relies on the affected receiver'),
             ('can no longer receive radio frequency signals through legacy receivers', 'after',
              'If your setup relies on the affected receiver'),
+            ('can no longer receive radio frequency signals through legacy receivers', 'unknown',
+             'do not assume it still works.'),
+            ('can now receive radio frequency signals from compatible remotes', 'unknown',
+             'No trial recommended for this item'),
             ('now handle radio frequency signals differently', 'optional',
              'Verify what changed for your receiver and device versions'),
             ('now handle radio frequency signals differently', 'none',
@@ -772,6 +853,9 @@ script sample:
                 self.assertNotIn('no change is needed to keep the current setup', report)
                 if 'no longer' in change:
                     self.assertNotIn('try receiving a known signal', report)
+                if disposition == 'unknown':
+                    advice = report.split('### Applicability unresolved', 1)[1]
+                    self.assertNotIn('on a test device', advice)
 
     def test_narrative_integration_bullet_does_not_reassign_its_component_to_another_domain(self):
         text = ('- **[System Bridge]** turns your computer into a device. The media player can now seek. '
@@ -829,7 +913,8 @@ class ChangeUnitLedger(unittest.TestCase):
         self.assertIn('#L20-L20', body)
         self.assertIn('X-Forwarded-Prefix', body)
         self.assertIn('Check the installed app and version', body)
-        self.assertIn('test its ingress requests', body)
+        self.assertIn('whether an app you maintain sends the affected ingress requests', body)
+        self.assertNotIn('test its ingress requests', body)
         self.assertEqual(body.count('supervisor.yaml#L1'), 1)
 
     def test_metadata_only_breaking_panel_is_not_complete(self):

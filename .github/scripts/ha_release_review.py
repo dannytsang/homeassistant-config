@@ -636,9 +636,11 @@ def narrative_blocks(text, fence, html_end):
             quoted = False
             if list_indent is None and item:
                 list_indent = item.end()
-                if unbulleted.startswith('**'):
-                    boundaries.add(i)  # A labeled highlight owns its list item.
-            if re.match(r'^ {0,3}#{1,6}\s', relative):
+                if NARRATIVE_LABEL.match(line):
+                    boundaries.add(i)  # Explicitly labeled integration highlight.
+            # Subordinate headings may introduce prerequisites for preceding
+            # text. Keep them in the envelope, but never use them as anchors.
+            if re.match(r'^#{1,2}\s', line):
                 boundaries.add(i)
             elif (stripped and not relative.startswith('    ') and not stripped.startswith('<')
                   and not PANEL_METADATA.match(stripped)):
@@ -648,19 +650,12 @@ def narrative_blocks(text, fence, html_end):
 
 
 def narrative_passages(prose, boundaries, start):
-    """Use document boundaries, not blank lines, to delimit related prose."""
+    """Map governing source envelopes before looking for claim anchors."""
     first = last = None
-    in_list = False
     for i, line in enumerate([*prose, '']):
-        item = bool(re.match(r'^ {0,3}(?:[-*+] |\d+[.)] )', line))
-        boundary = (i == len(prose) or i in boundaries
-                    or (in_list and i and not prose[i - 1].strip()
-                        and line and not line[0].isspace()))
-        if boundary and first is not None and last is not None:
+        if (i == len(prose) or i in boundaries) and first is not None and last is not None:
             yield start + first, start + last, prose[first:last + 1]
             first = last = None
-        if first is None:
-            in_list = item
         if line.strip():
             first = i if first is None else first
             last = i
@@ -743,7 +738,9 @@ NARRATIVE_PREDICATE = re.compile(
     r'(?:has|have)\s+(?:an? new|changed|been (?:added|removed|renamed|updated|replaced))\b|'
     r'(?:adds?|changes?|drops?|introduces?|replaces?|removes?|renames?)\s+\S)', re.IGNORECASE)
 NARRATIVE_LABEL = re.compile(r'^\s*(?:[-+*]\s+)?\*\*\[([^\]]+)\](?:\([^)]*\))?\*\*')
-NARRATIVE_SENTENCE = re.compile(r'\S.*?(?:[.!?](?=\s|$)|\Z)', re.DOTALL)
+SUBHEADING = r' {0,3}#{3,6}[ \t]+[^\n]+'
+NARRATIVE_SENTENCE = re.compile(rf'(?m:^{SUBHEADING})|\S.*?(?:[.!?](?=\s|$)|(?=\n(?:{SUBHEADING}|[ \t]*\n))|\Z)',
+                                re.DOTALL)
 NARRATIVE_INLINE = re.compile(
     r'{% my config_energy(?:\s+[^%]*)? %}|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|'
     r'"[^"\n]*"|“[^”\n]*”|\]\([^)]*\)|https?://\S+', re.DOTALL)
@@ -845,7 +842,7 @@ def narrative_spans(symbol, kind, source):
         if named := NARRATIVE_LABEL.match(sentence):
             label = named[1]
         in_scope = not label or (kind != 'feature' and subject_matches(symbol.split('.')[0], '', group=label))
-        statement = in_scope and not sentence.endswith('?')
+        statement = in_scope and not sentence.endswith('?') and not re.fullmatch(SUBHEADING, sentence)
         sentence = re.sub(r'{% my config_energy(?:\s+[^%]*)? %}', 'Energy settings', sentence)
         sentence = re.sub(r'^\s*(?:[-+*]\s+|\d+[.)]\s+)?', '', sentence)
         non_evidence = bool(NON_EVIDENCE.fullmatch(sentence.strip()))
@@ -863,60 +860,36 @@ def narrative_spans(symbol, kind, source):
     return spans
 
 
-def narrative_claims(source, spans, other_anchors):
-    """Keep every linked or unresolved span around the change anchor."""
-
-    def starts_on_line(offset):
-        return not source[source.rfind('\n', 0, offset) + 1:offset].strip()
-
-    # One line can describe several changes and then qualify all of them.
-    # Keep same-subject anchors on that line in a single source passage.
-    anchors_by_line = {}
-    for i, (left, _, _, anchor, _, _) in enumerate(spans):
-        if anchor:
-            anchors_by_line.setdefault(source.rfind('\n', 0, left), i)
-    boundaries = sorted(set(anchors_by_line.values()) | {i for i, row in enumerate(spans)
-                                                        if row[0] in other_anchors and starts_on_line(row[0])})
-    for ordinal, anchor in enumerate(boundaries):
-        if not spans[anchor][3]:
-            continue
-        _, _, antecedent, _, _, adverse = spans[anchor]
-        floor = boundaries[ordinal - 1] + 1 if ordinal else 0
-        start = anchor
-        while start > floor:
-            gap = source[spans[start - 1][1]:spans[start][0]]
-            if re.search(r'\n[ \t]*\n', gap):
-                break  # Leading context starts with the governing paragraph or list item.
-            start -= 1
-        end = boundaries[ordinal + 1] if ordinal + 1 < len(boundaries) else len(spans)
-        roles = []
-        for i in range(start, end):
-            _, _, sentence, change, excluded, other_adverse = spans[i]
-            if i == anchor:
-                role = 'anchor'
-            elif change:
-                role = 'unresolved' if other_adverse else 'linked'
-            elif excluded:
-                role = 'separate'
-            else:
-                role = narrative_condition(sentence, antecedent)
-                if role is None:
-                    other = OTHER_CHANGE_SUBJECT.match(sentence)
-                    if (other and condition_target(other[1], antecedent) == 'distinct'
-                            and named_source_subject(other[1])):
-                        role = 'separate'
-                    elif NARRATIVE_CONTINUATION.match(sentence) or sentence.endswith('?'):
-                        role = 'linked'
-                    else:
-                        role = 'unresolved'
-            roles.append((i, role))
-        retained = [i for i, role in roles if role != 'separate']
-        a, b = retained[0], retained[-1]
-        # A gap cannot be quoted as though independent prose was part of the
-        # change. Link to the entire range and withhold advice instead.
-        interleaved = len(retained) != b - a + 1
-        yield (spans[anchor][0], spans[a][0], spans[b][1], interleaved,
-               any(role == 'unresolved' for _, role in roles), adverse)
+def narrative_claim(spans):
+    """One candidate per subject and envelope; an anchor is not a scope boundary."""
+    anchors = [row for row in spans if row[3]]
+    if not anchors:
+        return None
+    antecedent = ' '.join(row[2] for row in anchors)
+    roles = []
+    for _, _, sentence, change, excluded, _ in spans:
+        if change:
+            role = 'linked'
+        elif excluded:
+            role = 'separate'
+        else:
+            role = narrative_condition(sentence, antecedent)
+            if role is None:
+                other = OTHER_CHANGE_SUBJECT.match(sentence)
+                if (other and condition_target(other[1], antecedent) == 'distinct'
+                        and named_source_subject(other[1])):
+                    role = 'separate'
+                elif NARRATIVE_CONTINUATION.match(sentence):
+                    role = 'linked'
+                else:
+                    role = 'unresolved'
+        roles.append(role)
+    retained = [i for i, role in enumerate(roles) if role != 'separate']
+    first, last = retained[0], retained[-1]
+    # Multiple anchors may share conditions; do not give one trial for the whole group.
+    # An interleaved gap also prevents a single attributable excerpt.
+    return (anchors[0][0], spans[first][0], spans[last][1], len(retained) != last - first + 1,
+            len(anchors) > 1 or 'unresolved' in roles, any(row[5] for row in anchors))
 
 
 def named_source_subject(subject):
@@ -930,11 +903,10 @@ def named_source_subject(subject):
 
 def narrative_candidates(doc, start, lines, symbols):
     source = '\n'.join(lines)
-    by_symbol = [(symbol, kind, narrative_spans(symbol, kind, source)) for symbol, kind in symbols]
-    anchors = {left for _, _, spans in by_symbol for left, _, _, is_anchor, _, _ in spans if is_anchor}
     rows = []
-    for symbol, kind, spans in by_symbol:
-        for anchor, left, right, interleaved, unresolved, adverse in narrative_claims(source, spans, anchors):
+    for symbol, kind in symbols:
+        if claim := narrative_claim(narrative_spans(symbol, kind, source)):
+            anchor, left, right, interleaved, unresolved, adverse = claim
             first = start + source.count('\n', 0, left)
             passage = source[left:right].split('\n')
             candidate = (doc, first, first + len(passage) - 1, '', passage, symbol, kind)
@@ -1086,7 +1058,11 @@ def validate_findings(rows, candidates):
 
 def model_findings(generate, config, chunks):
     candidates = candidate_evidence(config, chunks)
-    annotated = [{'ref': ref, 'source': DOC_NAMES[doc], 'context': heading, 'lines': lines,
+    # Long deferred passages cannot yield excerpts. Keep their range in the
+    # one-call protocol without sending prose the provider cannot act on.
+    annotated = [{'ref': ref, 'source': DOC_NAMES[doc], 'context': heading,
+                  'lines': (['Source retained for manual review.'] + [''] * (len(lines) - 1)
+                            if kind == 'citation-only-narrative' and len(lines) > 8 else lines),
                   'symbol': symbol, 'evidence_kind': kind, 'fields_to_check': ACTION_FIELDS.get(symbol, ()),
                   'allowed': sorted(allowed_dispositions(candidate))}
                  for ref, candidate in enumerate(candidates, 1)
@@ -1112,7 +1088,8 @@ def model_findings(generate, config, chunks):
             'name it in the excerpt unless its official changelog group or details panel identifies it. '
             'For a details-panel change, start the excerpt at line 1 unless selecting a specific action, '
             'migration or rollback passage; the report also cites the full entry with its continuations. '
-            'For ordinary narrative, cite the entire offered passage, even when citation-only and longer than eight lines. '
+            'For ordinary narrative, cite the entire offered range. Long citation-only passages use a placeholder '
+            'at line 1; select unknown and use line 1 through the final array position, including blank lines. '
             'For unresolved, citation-only or adverse narrative, select unknown, not trial advice. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
@@ -1228,7 +1205,33 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
     if kind == 'adverse-narrative':
         where = f'Repository references: {pointer}. ' if pointer else ''
         return (where + 'Check before upgrading whether the cited removal or replacement affects a workflow '
-                'you use. No live dependency was verified; do not assume the previous behavior still works.')
+                'you use. No live dependency was verified; do not assume the previous behavior still works. '
+                'No trial recommended for this item.')
+    voice_timer_reload = (kind == 'repo-hint' and symbol == 'esphome'
+                          and all(word in excerpt.casefold() for word in ('timer', 'reload')))
+    # Unknown findings must not reach any trial or migration template. The voice
+    # timer warning also calls for an applicability check, not a forced reload.
+    if disposition == 'unknown' or voice_timer_reload:
+        where = f'Checked-in configuration hint: {pointer}. ' if pointer else ''
+        if voice_timer_reload:
+            check = ('If you use ESPHome voice timers, check which satellites and timer entities are in use '
+                     'and follow the cited reload guidance.')
+        elif rf_effect == 'removal':
+            check = ('Check before upgrading whether your receiver or automations rely on the removed behavior; '
+                     'do not assume it still works.')
+        elif rf_effect == 'uncertain':
+            check = 'Verify what changed for your receiver and device versions against the cited source.'
+        elif audience == 'App users':
+            check = 'Check the installed app and version against the cited requirement before upgrading.'
+        elif audience == 'App developers':
+            check = 'Check whether an app you maintain sends the affected ingress requests.'
+        elif kind in ('custom', 'custom-api'):
+            check = 'Check installed custom component versions and maintainer compatibility notes.'
+        elif kind in ('action', 'unverified-action'):
+            check = 'Check effective inputs and any UI-managed call sites against the cited condition.'
+        else:
+            check = 'Check whether the cited behavior and any requirements match your setup.'
+        return where + check + ' No trial recommended for this item; live use was not verified.'
     if disposition in MIGRATION_SIGNALS:
         where = f'Repository references: {pointer}. ' if pointer else ''
         verify = ('No live match was verified. Determine if the documented condition applies before upgrading. ')
@@ -1250,16 +1253,6 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
     if kind == 'unverified-action':
         return ('No matching allowlisted declaration was verified in the scanned package YAML. Check UI-managed '
                 'scripts and automations for the exact action before deciding whether the change applies.')
-    if kind == 'unmapped':
-        if audience == 'App users':
-            return ('Check the installed app and version against the cited requirement before upgrading. '
-                    'If you use the app, follow its documented upgrade or migration and test the affected path. '
-                    'No app installation or version was verified.')
-        if audience == 'App developers':
-            return ('If you maintain an affected app, test its ingress requests in a test instance against '
-                    'the cited change. No app development or deployment was verified.')
-        return ('No allowlisted repository evidence linked this incompatibility to the checked-in setup. '
-                'Check UI-only integrations and configuration against the cited condition before ruling it out.')
     if kind == 'custom':
         return (f'The CI manifest lists `{symbol}`{": " + pointer if pointer else ""}; installation is unverified. '
                 'If installed via HACS, compare its installed version and maintainer compatibility notes with this '
@@ -1268,16 +1261,6 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         return (f'Compare the installed versions of custom components with the [CI inventory]({base}/.github/ci/external-integrations.json) '
                 'and their maintainer notes. If an installed component uses the affected API, exercise its setup '
                 'or reconfiguration on a test instance before upgrading. CI does not verify installed versions.')
-    if symbol == 'esphome' and 'timer' in excerpt.lower() and 'reload' in excerpt.lower():
-        where = f'ESPHome repository hint: {pointer}. ' if pointer else ''
-        return (where + 'If you use ESPHome voice timers, reload the integration on a test instance with '
-                'a timer running and compare its state with the behavior described above. The repository '
-                'does not verify which satellites or timers are active.')
-    if (disposition == 'unknown' and kind in ('repo-hint', 'feature')
-            and rf_effect not in ('removal', 'uncertain')):
-        where = f'Checked-in configuration hint: {pointer}. ' if pointer else ''
-        return (where + 'Check whether the cited behavior and any requirements match your setup. '
-                'No trial recommended for this item; live use was not verified.')
     if rf_effect:
         where = f'ESPHome repository hint: {pointer}. ' if pointer else ''
         if rf_effect == 'removal':
@@ -1349,7 +1332,7 @@ def render(packet, sha, config, chunks):
         rf_effect = (None if candidate[-1] in ('unresolved-narrative', 'citation-only-narrative')
                      else esphome_rf_effect(candidate))
         if rf_effect == 'removal':
-            disposition, first, last = 'before', 1, len(candidate[4])
+            disposition, first, last = ('unknown' if disposition == 'unknown' else 'before'), 1, len(candidate[4])
         elif rf_effect == 'uncertain':
             disposition, first, last = 'unknown', 1, len(candidate[4])
         elif disposition == 'none':
