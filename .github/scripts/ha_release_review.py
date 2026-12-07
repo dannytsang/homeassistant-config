@@ -560,6 +560,15 @@ PANEL_METADATA = re.compile(r'^\[[^\]]+\]:\s*\S|^\(\s*\[(?:@|#|frontend#)|'
                             r'^(?:\s*\(\[[^\]]+ documentation\]\)\s*)+$', re.IGNORECASE)
 PANEL_DIVIDER = re.compile(r'^ {0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$')
 CODE_FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
+LIST_MARKER = re.compile(r'^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+')
+# Audited source roles, not permitted wording patterns. In this exact official
+# Integrations section (2026.12.0 website 320bc56d, L242–671), L382 introduces
+# the list editorially and L384–415 are independent labeled highlights (including
+# a weather roundup at L414). Any change anywhere in the parent invalidates this
+# proof; the normal shared-context policy then applies, including to RF.
+REVIEWED_HIGHLIGHT_LISTS = {
+    'aef1a05d3350c427d2b37b61cffedd6aa2fc00078cc5c92e8e940af7fedcdca9': (142, 174),
+}
 APP_USER = re.compile(r'^If you (?:use|run) the (?:community )?(?:add-on|app)\b', re.IGNORECASE)
 APP_DEVELOPER = re.compile(r'^For (?:add-on|app) developers:', re.IGNORECASE)
 
@@ -610,7 +619,7 @@ def narrative_blocks(text, fence, html_end):
         if stripped and not fence and not html_end and list_indent is not None and indent < list_indent:
             list_indent = None
         relative = expanded[list_indent or 0:]
-        item = re.match(r'^ {0,3}(?:[-*+] |\d+[.)] )', relative)
+        item = LIST_MARKER.match(relative)
         unbulleted = relative[item.end():] if item else relative
         marker = CODE_FENCE.match(unbulleted)
         content = ''
@@ -636,8 +645,7 @@ def narrative_blocks(text, fence, html_end):
             quoted = False
             if list_indent is None and item:
                 list_indent = item.end()
-                if NARRATIVE_LABEL.match(line):
-                    boundaries.add(i)  # Explicitly labeled integration highlight.
+
             # Subordinate headings may introduce prerequisites for preceding
             # text. Keep them in the envelope, but never use them as anchors.
             if re.match(r'^#{1,2}\s', line):
@@ -661,6 +669,54 @@ def narrative_passages(prose, boundaries, start):
             last = i
 
 
+def list_layout(lines, reviewed):
+    """Record root item boundaries, children and unowned prose before slicing."""
+    roots = []
+    owners = [''] * len(lines)
+    shared = set()
+    item = None
+    for offset, line in enumerate(lines):
+        if not line.strip():
+            continue
+        expanded = line.expandtabs(4)
+        indentation = len(expanded) - len(expanded.lstrip())
+        marker = LIST_MARKER.match(expanded)
+        if item is not None and indentation >= item[1]:
+            owners[offset] = item[2]
+            continue
+        # Unindented prose (including an ambiguous Markdown lazy continuation)
+        # cannot inherit the previous integration's label. A wrapped, unfinished
+        # sentence remains displayable in a lone item, not proof of list scope.
+        item = None
+        if marker:
+            match = NARRATIVE_LABEL.match(expanded)
+            label = match[1] if match else ''
+            item = (offset, marker.end(), label)
+            roots.append(item)
+            owners[offset] = label
+            if not label and not reviewed:
+                shared.add(offset)
+        else:
+            shared.add(offset)
+    return roots, owners, shared
+
+
+def list_child_scope(lines):
+    """A sibling's extra prose is not independent without an attributable target."""
+    spans = [clause for match in NARRATIVE_SENTENCE.finditer('\n'.join(lines))
+             for clause in re.split(r';[ \t]+', match[0])]
+    if not spans:
+        return False
+    antecedent = ' '.join(spans[0].split())
+    for span in spans[1:]:
+        sentence = re.sub(r'^\s*(?:[-+*]|\d+[.)])\s+', '', span)
+        sentence = ' '.join(sentence.split())
+        if (not NON_EVIDENCE.fullmatch(sentence)
+                and narrative_condition(sentence, antecedent, explicit_target=True) != 'linked'):
+            return False
+    return True
+
+
 def release_units(chunks):
     group = ''
     fence = ''
@@ -673,7 +729,7 @@ def release_units(chunks):
                 elif doc == 'changes' and line.startswith('##### '):
                     group = line[6:].strip()
                 if re.match(CHANGE_ENTRY, line):
-                    yield doc, number, number, group, [line]
+                    yield doc, number, number, group, [line], False
             continue
         if text.startswith('---\n'):
             continue  # Front matter and introductory page metadata are not change evidence.
@@ -695,10 +751,15 @@ def release_units(chunks):
                 changes = list(panel_changes(original[first:last], start + first))
                 require(changes or not heading, 'Breaking panel contains no substantive change evidence')
                 for left, right, lines in changes:
-                    yield doc, left, right, context, lines
+                    yield doc, left, right, context, lines, False
         else:
-            for first, last, lines in narrative_passages(prose, boundaries, start):
-                yield doc, first, last, heading, lines
+            reviewed = REVIEWED_HIGHLIGHT_LISTS.get(digest(text))
+            segments = ([(0, reviewed[0], False), (*reviewed, True), (reviewed[1], len(prose), False)]
+                        if reviewed else [(0, len(prose), False)])
+            for left, right, independent in segments:
+                cuts = {i - left for i in boundaries if left <= i < right}
+                for first, last, lines in narrative_passages(prose[left:right], cuts, start + left):
+                    yield doc, first, last, heading, lines, independent
 
 
 def mentions(symbol, text):
@@ -737,9 +798,10 @@ NARRATIVE_PREDICATE = re.compile(
     r'\s+(?:now\s+(?!and\b)\w+|(?:can|will)\s+now\s+\w+|(?:(?:can|will)\s+)?no longer\s+\w+|'
     r'(?:has|have)\s+(?:an? new|changed|been (?:added|removed|renamed|updated|replaced))\b|'
     r'(?:adds?|changes?|drops?|introduces?|replaces?|removes?|renames?)\s+\S)', re.IGNORECASE)
-NARRATIVE_LABEL = re.compile(r'^\s*(?:[-+*]\s+)?\*\*\[([^\]]+)\](?:\([^)]*\))?\*\*')
+NARRATIVE_LABEL = re.compile(r'^\s*(?:(?:[-+*]|\d+[.)])\s+)?\*\*\[([^\]]+)\](?:\([^)]*\))?\*\*')
 SUBHEADING = r' {0,3}#{3,6}[ \t]+[^\n]+'
-NARRATIVE_SENTENCE = re.compile(rf'(?m:^{SUBHEADING})|\S.*?(?:[.!?](?=\s|$)|(?=\n(?:{SUBHEADING}|[ \t]*\n))|\Z)',
+NARRATIVE_SENTENCE = re.compile(rf'(?m:^{SUBHEADING})|\S.*?(?:[.!?](?=\s|$)|'
+                                rf'(?=\n(?:{SUBHEADING}|[ \t]*\n|[ \t]*(?:[-+*]|\d+[.)])[ \t]+))|\Z)',
                                 re.DOTALL)
 NARRATIVE_INLINE = re.compile(
     r'{% my config_energy(?:\s+[^%]*)? %}|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|'
@@ -761,6 +823,7 @@ ONLY_AUDIENCE = re.compile(r'^Only\s+[^.!?]+?\s+(?:can|may)\s+[\w-]+\s+(.+)$', r
 ONLY_WHEN = re.compile(r'^.+?\s+(?:can|may)\s+only\s+[\w-]+\s+(.+?)\s+(?:if|when)\s+.+$', re.IGNORECASE)
 DIRECT_CONDITION = re.compile(
     r'^(.+?)\s+((?:must|requires?|needs?|only|is|are|works?|can)\b.*)', re.IGNORECASE)
+REFERENTIAL_PRONOUNS = {'it', 'they', 'them', 'this', 'that', 'these', 'those'}
 
 
 def condition_target(target, antecedent):
@@ -768,7 +831,7 @@ def condition_target(target, antecedent):
     if not target:
         return 'unresolved'
     target = target.casefold().strip()
-    if target in {'it', 'they', 'them', 'this', 'that', 'these', 'those'}:
+    if target in REFERENTIAL_PRONOUNS:
         return 'linked'
     # Drop a determiner, not the description (e.g. 'those signals' still needs 'signals').
     named = re.sub(r'^(?:the|this|that|these|those)\s+', '', target)
@@ -796,21 +859,32 @@ def condition_role(target, antecedent):
     return 'unresolved'
 
 
-def narrative_condition(sentence, antecedent):
-    """Classify an adjacent prerequisite, independently of its clause order."""
+def prerequisite_target(sentence):
+    """Find the target of a prerequisite independently of clause order."""
     sentence = sentence.rstrip('.!')
     if purpose := PURPOSE_FIRST.match(sentence):
-        return condition_role(purpose[1], antecedent) if CLAIM_CONDITION.search(purpose[2]) else None
+        return (purpose[1] or '') if CLAIM_CONDITION.search(purpose[2]) else None
     if (purpose := PURPOSE_LAST.match(sentence)) and CLAIM_CONDITION.search(purpose[1]):
-        return condition_role(purpose[2], antecedent)
+        return purpose[2] or ''
     if audience := ONLY_AUDIENCE.match(sentence) or ONLY_WHEN.match(sentence):
-        return condition_role(audience[1], antecedent)
+        return audience[1]
     if (direct := DIRECT_CONDITION.match(sentence)) and CLAIM_CONDITION.search(direct[2]):
-        return condition_role(direct[1], antecedent)
+        return direct[1]
     return None
 
 
-def narrative_spans(symbol, kind, source):
+def narrative_condition(sentence, antecedent, *, explicit_target=False):
+    target = prerequisite_target(sentence)
+    if target is None:
+        return None
+    # In a multi-item list a pronoun is not positive evidence of which item
+    # owns a requirement, even when the prose is part of a particular bullet.
+    if explicit_target and target.casefold().strip().partition(' ')[0] in REFERENTIAL_PRONOUNS:
+        return 'unresolved'
+    return condition_role(target, antecedent)
+
+
+def narrative_spans(symbol, kind, source, owners=None):
     """Classify anchors without filtering the remaining source spans."""
     if kind == 'feature':
         subject = FEATURES[symbol]
@@ -835,9 +909,14 @@ def narrative_spans(symbol, kind, source):
     # link target can neither supply a subject nor delimit a real sentence.
     prose = NARRATIVE_INLINE.sub(hide_inline, source)
     label = ''
+    previous = line = 0
     spans = []
     for span in NARRATIVE_SENTENCE.finditer(prose):
-        # Linked labels on integration highlights also scope their follow-up sentences.
+        if owners is not None:
+            next_line = line + prose.count('\n', previous, span.start())
+            if not spans or next_line != line:
+                label = owners[next_line]
+            previous, line = span.start(), next_line
         sentence = span[0]
         if named := NARRATIVE_LABEL.match(sentence):
             label = named[1]
@@ -901,12 +980,37 @@ def named_source_subject(subject):
             or any(domain_named(name, '', group=subject) for name in ROOT_HINTS | PACKAGE_HINTS | EXTERNAL_HINTS))
 
 
-def narrative_candidates(doc, start, lines, symbols):
+def narrative_candidates(doc, start, lines, symbols, reviewed=False):
+    roots, owners, shared = list_layout(lines, reviewed)
+    if not any(label for _, _, label in roots):
+        return passage_candidates(doc, start, lines, symbols)
+
+    ranges = [(item[0], roots[i + 1][0] if i + 1 < len(roots) else len(lines))
+              for i, item in enumerate(roots)]
+    # Preserve a single wrapped sentence as a complete quoted statement (even
+    # with a lazy wrap), but never use that shortcut to separate siblings.
+    lone_wrap = (len(roots) == 1 and roots[0][0] == 0
+                 and len(list(NARRATIVE_SENTENCE.finditer('\n'.join(lines)))) == 1)
+    if not reviewed and not lone_wrap and (shared or (len(roots) > 1 and any(
+            not list_child_scope(lines[left:right]) for left, right in ranges))):
+        return passage_candidates(doc, start, lines, symbols, owners, shared=True)
+
+    rows = []
+    for left, right in ranges:
+        rows.extend(passage_candidates(doc, start + left, lines[left:right], symbols, owners[left:right]))
+    return rows
+
+
+def passage_candidates(doc, start, lines, symbols, owners=None, shared=False):
     source = '\n'.join(lines)
     rows = []
     for symbol, kind in symbols:
-        if claim := narrative_claim(narrative_spans(symbol, kind, source)):
+        if claim := narrative_claim(narrative_spans(symbol, kind, source, owners)):
             anchor, left, right, interleaved, unresolved, adverse = claim
+            if shared:
+                # The governing range is contiguous, but not every line is
+                # attributable to this finding: cite it without a trial.
+                left, right, interleaved = 0, len(source), True
             first = start + source.count('\n', 0, left)
             passage = source[left:right].split('\n')
             candidate = (doc, first, first + len(passage) - 1, '', passage, symbol, kind)
@@ -926,7 +1030,7 @@ def candidate_evidence(config, chunks):
     config = as_inventory(config)
     public_domains = set(config.names) & (ROOT_HINTS | PACKAGE_HINTS | EXTERNAL_HINTS)
     candidates = []
-    for doc, start, end, heading, lines in release_units(chunks):
+    for doc, start, end, heading, lines, reviewed in release_units(chunks):
         text = '\n'.join(lines)
         title = panel_title(heading)
         group = heading if doc == 'changes' else ''
@@ -946,7 +1050,7 @@ def candidate_evidence(config, chunks):
                 symbols.append((name, kind))
         if doc == 'notes' and not title and not heading:
             symbols.extend((feature, 'feature') for feature in FEATURES)
-            candidates.extend(narrative_candidates(doc, start, lines, symbols))
+            candidates.extend(narrative_candidates(doc, start, lines, symbols, reviewed))
             continue
         if not symbols and title and re.match(BREAKING_HEADING + r'\n', heading):
             if config.external and re.match(r'Custom integrations\b', title, re.IGNORECASE):

@@ -708,6 +708,74 @@ script sample:
                 self.assertIn('No trial recommended for this item', report)
                 self.assertNotIn('try the documented feature', report)
 
+    def test_labeled_highlights_keep_unowned_list_context_and_cite_the_governing_range(self):
+        rf = '- **[ESPHome]** devices can now receive radio-frequency signals.'
+        mqtt = '- **[MQTT]** now adds a diagnostic view.'
+        limit = 'Only administrators can use either of these new features.'
+        reflow = 'Access to both new features\nis limited to full-access accounts.'
+        nested = '  - To open the diagnostic view, you must be an administrator.'
+        for passage, shared, independently_nested in (
+            (f'{limit}\n\n{rf}\n{mqtt}', limit, False),
+            (f'{rf}\n{mqtt}\n\n{limit}', limit, False),
+            (f'{rf}\n{mqtt}\n{reflow}', reflow, False),
+            (f'{rf}\n{mqtt}\n  {limit}', limit, False),
+            (f'{rf}\n{mqtt} To use them, you must be an administrator.',
+             'To use them, you must be an administrator.', False),
+            (f'{rf}\n{mqtt[:-1]}; access to both new features is limited to full-access accounts.',
+             'access to both new features is limited to full-access accounts.', False),
+            (f'1. {rf[2:]}\n2. {mqtt[2:]}\n\n{limit}', limit, False),
+            (f'{rf}\n{mqtt}\n\n{nested}', '', True),
+            (f'{rf}\n{mqtt}', '', False),
+        ):
+            with self.subTest(passage=passage):
+                notes = NOTES.replace('## Backward-incompatible changes',
+                    f'## Highlights\n\n{passage}\n\n## Backward-incompatible changes')
+                first = notes.splitlines().index(passage.splitlines()[0]) + 1
+                last = first + len(passage.splitlines()) - 1
+                config = r.Inventory(['esphome', 'mqtt'])
+                offers = {}
+
+                def provider(payload):
+                    rows = []
+                    for item in prompt(payload):
+                        text = '\n'.join(item['lines'])
+                        if 'radio-frequency signals' in text or 'diagnostic view' in text:
+                            offers[item['symbol']] = item
+                            choice = 'optional' if 'optional' in item['allowed'] else 'unknown'
+                        else:
+                            choice = 'none' if 'none' in item['allowed'] else 'unknown'
+                        rows.append([item['ref'], choice, *([0, 0] if choice == 'none' else
+                                                           [1, len(item['lines'])])])
+                    return reply(rows)
+
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                           generate, SHA, MONTH, config)
+                report = r.render(packet, SHA, config, chunks)[1]
+                generate.assert_called_once()
+                self.assertEqual(set(offers), {'esphome', 'mqtt'})
+                if shared:
+                    for item in offers.values():
+                        self.assertIn(shared, '\n'.join(item['lines']))
+                        self.assertEqual(item['allowed'], ['unknown'])
+                        self.assertIn([item['ref'], 'unknown', 1, last - first + 1], packet['findings'])
+                    rf_ref = offers['esphome']['ref']
+                    edited = lambda finding: [row if row[0] != rf_ref else finding for row in packet['findings']]
+                    for finding, error in (([rf_ref, 'optional', 1, last - first + 1], 'not allowed'),
+                                           ([rf_ref, 'unknown', 1, 1], 'complete narrative claim span')):
+                        with self.assertRaisesRegex(r.Closed, error):
+                            r.render(dict(packet, findings=edited(finding)), SHA, config, chunks)
+                    self.assertEqual(report.count(f'#L{first}-L{last})'), 2)
+                    self.assertNotIn('try receiving a known signal', report)
+                    self.assertIn('No trial recommended for this item', report)
+                else:
+                    self.assertIn('optional', offers['esphome']['allowed'])
+                    self.assertEqual(offers['esphome']['lines'], [rf])
+                    self.assertIn('try receiving a known signal', report)
+                    if independently_nested:
+                        self.assertIn(nested.strip().lstrip('- '), ' '.join(offers['mqtt']['lines']))
+                        self.assertIn(f'#L{first + 1}-L{last})', report)
+
     def test_unknown_voice_timer_advice_cannot_override_source_warning(self):
         # Verbatim excerpts: 320bc56dfa1e5785f54d4f5ce60d95f454fc7968, lines 386 and 847.
         timer = ("Timers set by voice on ESPHome voice satellites now belong to the satellite's timer list entity. "
