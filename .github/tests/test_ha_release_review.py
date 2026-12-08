@@ -537,6 +537,24 @@ class UpgradeBrief(unittest.TestCase):
         self.assertNotIn('No action indicated', body)
         self.assertIn('not an exhaustive compatibility review', body)
 
+    def test_findings_keep_local_300_row_limit_and_exact_coverage(self):
+        chunks = [('changes', n, n, f'- MQTT discovery fix ({n}) ([#{100000+n}])') for n in range(1, 302)]
+        rows = [[n, 'none', 0, 0] for n in range(1, 301)]
+        for returned, error in ((rows, None), (rows[:-1], 'incomplete candidate coverage'),
+                                (rows + [rows[-1]], 'candidate limit exceeded')):
+            provider = Mock(return_value=reply(returned))
+            with self.subTest(row_count=len(returned)):
+                if error is None:
+                    self.assertEqual(r.model_findings(provider, CONF, chunks[:300]), rows)
+                else:
+                    with self.assertRaisesRegex(r.Closed, error):
+                        r.model_findings(provider, CONF, chunks[:300])
+                provider.assert_called_once()
+        provider = Mock()
+        with self.assertRaisesRegex(r.Closed, 'Candidate limit'):
+            r.model_findings(provider, CONF, chunks)
+        provider.assert_not_called()
+
     def test_invented_ids_prose_cross_scope_and_wrong_types_are_rejected(self):
         chunks = [('changes', 1, 2, '- MQTT discovery update ([#12345])\n- Unrelated update ([#12346])')]
         cases = [[[2, 'after', 1, 1]], [[True, 'after', 1, 1]], [[1, 'after', 2, 2]],
@@ -575,7 +593,10 @@ class UpgradeBrief(unittest.TestCase):
         payload = json.loads(request.data)
         schema = payload['generationConfig']['responseJsonSchema']
         self.assertFalse(schema['additionalProperties'])
-        self.assertEqual(schema['properties']['findings']['items']['maxItems'], 4)
+        findings = schema['properties']['findings']
+        self.assertNotIn('maxItems', findings)
+        self.assertEqual(findings['items']['maxItems'], 4)
+        self.assertEqual(payload['generationConfig']['maxOutputTokens'], 8192)
         self.assertEqual([item['symbol'] for item in prompt(payload)], ['mqtt'])
         self.assertEqual(rows, [[1, 'after', 1, 1]])
 

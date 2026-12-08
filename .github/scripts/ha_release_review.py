@@ -1589,7 +1589,7 @@ def model_findings(generate, config, chunks, version=None):
     schema = {
         'type': 'object', 'required': ['findings'], 'additionalProperties': False,
         'properties': {'findings': {
-            'type': 'array', 'maxItems': MAX_CANDIDATES,
+            'type': 'array',
             'items': {'type': 'array', 'minItems': 4, 'maxItems': 4, 'prefixItems': [
                 {'type': 'integer'},
                 {'type': 'string', 'enum': list(DISPOSITIONS)},
