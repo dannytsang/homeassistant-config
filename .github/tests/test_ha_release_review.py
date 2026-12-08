@@ -75,8 +75,24 @@ def prompt(payload):
 
 def gemini_sample(payload):
     statuses = {'energy': 'optional', 'mqtt.publish': 'before', 'openid': 'custom', 'mqtt': 'after'}
-    return reply([[row['ref'], statuses.get(row['symbol'], 'unknown'), 1, len(row['lines'])]
+    return reply([[row['ref'], choice if (choice := statuses.get(row['symbol'])) in row['allowed']
+                   else 'unknown', 1, len(row['lines'])]
                   for row in prompt(payload)])
+
+
+def dismiss_if_allowed(offer):
+    return ([offer['ref'], 'none', 0, 0] if 'none' in offer['allowed'] else
+            [offer['ref'], 'unknown', 1, len(offer['lines'])])
+
+
+def reviewed_passages(notes, *passages):
+    """Explicit test-only audits; callers name the complete justified spans."""
+    entries = set()
+    for symbol, text in passages:
+        assert notes.count(text) == 1
+        first = notes.count('\n', 0, notes.index(text)) + 1
+        entries.add((symbol, first, first + text.count('\n')))
+    return patch.dict(r.REVIEWED_NARRATIVE, {r.digest(notes): entries})
 
 
 def source(path):
@@ -140,8 +156,10 @@ class IssueAPI:
 class UpgradeBrief(unittest.TestCase):
     def test_actionable_report_uses_exact_condition_exception_and_pinned_config(self):
         provider, raw = Mock(side_effect=gemini_sample), Mock(side_effect=source)
-        packet, chunks = analyse(provider=provider, raw=raw)
-        title, body = r.render(packet, SHA, CONF, chunks)
+        # The only Energy passage in this reviewed fixture is a standalone addition.
+        with reviewed_passages(NOTES, ('energy', 'The Energy dashboard adds a new comparison view.')):
+            packet, chunks = analyse(provider=provider, raw=raw)
+            title, body = r.render(packet, SHA, CONF, chunks)
         self.assertEqual(title, f'Home Assistant Core {MONTH} release review')
         for expected in ('Check before upgrading', 'empty payload', 'nonempty payload', '#L8-L9',
                          '/packages/integrations/owntracks.yaml#L12', 'Check `retain` and `payload`',
@@ -303,11 +321,11 @@ script sample:
 
     def test_none_keeps_known_breaking_action_as_linked_conditional_check(self):
         def all_none(payload):
-            return reply([[row['ref'], 'none', 0, 0] for row in prompt(payload)])
+            return reply([dismiss_if_allowed(row) for row in prompt(payload)])
         packet, chunks = analyse(provider=all_none)
         body = r.render(packet, SHA, CONF, chunks)[1]
         for expected in ('Check before upgrading', 'retained messages with an empty payload', 'nonempty payload',
-                         '#L8-L9', 'owntracks.yaml#L12', 'Check `retain` and `payload`', 'No action indicated for 2 of 3'):
+                         '#L8-L9', 'owntracks.yaml#L12', 'Check `retain` and `payload`', 'No action indicated for 1 of 3'):
             self.assertIn(expected, body)
 
     def test_breaking_panel_does_not_turn_the_bitcoin_display_aside_into_a_frontend_change(self):
@@ -320,7 +338,7 @@ script sample:
 
         def provider(payload):
             return reply([[item['ref'], 'before', 1, 1] if item['symbol'] == 'frontend' and 'Bitcoin' in item['context']
-                          else [item['ref'], 'none', 0, 0] for item in prompt(payload)])
+                          else dismiss_if_allowed(item) for item in prompt(payload)])
 
         packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
                                    provider, SHA, MONTH, cfg)
@@ -340,13 +358,13 @@ script sample:
         cfg = r.Inventory(['esphome'], {'esphome': [('packages/integrations/esphome.yaml', 1)]})
 
         def provider(payload):
-            return reply([[item['ref'], 'none', 0, 0] for item in prompt(payload)])
+            return reply([dismiss_if_allowed(item) for item in prompt(payload)])
 
         packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
                                    provider, SHA, MONTH, cfg)
         body = r.render(packet, SHA, cfg, chunks)[1]
         for expected in ('Applicability unresolved', 'active and paused timers', '#L8-L8',
-                         'esphome.yaml#L1', 'If you use ESPHome voice timers', 'No action indicated for 1 of 2'):
+                         'esphome.yaml#L1', 'If you use ESPHome voice timers', 'No action indicated for 0 of 2'):
             self.assertIn(expected, body)
 
     def test_multi_subject_panel_only_offers_named_integrations_and_their_actions(self):
@@ -375,7 +393,7 @@ script sample:
                 return {**data, 'body': '- Breaking change: `mqtt.publish` no longer accepts empty retained payloads ([#123458])'}
             return data
         def provider(payload):
-            return reply([[row['ref'], 'none', 0, 0] for row in prompt(payload)])
+            return reply([dismiss_if_allowed(row) for row in prompt(payload)])
         packet, chunks = r.analyse(api, source, provider, SHA, PATCH, CONF)
         body = r.render(packet, SHA, CONF, chunks)[1]
         self.assertIn('Check before upgrading', body)
@@ -422,7 +440,7 @@ script sample:
                 elif item['symbol'] == 'custom integrations':
                     rows.append([item['ref'], 'custom', 1, 1])
                 else:
-                    rows.append([item['ref'], 'none', 0, 0])
+                    rows.append(dismiss_if_allowed(item))
             return reply(rows)
         packet, chunks = analyse(raw=lambda p: notes if '/_posts/' in p else LOG, provider=provider)
         body = r.render(packet, SHA, CONF, chunks)[1]
@@ -481,9 +499,9 @@ script sample:
                 '  so a handheld remote or 433 MHz sensor can reach Home Assistant.')
         candidates = r.candidate_evidence(r.Inventory(['esphome']), [('notes', 386, 387, text)])
         self.assertEqual([(c[1:3], c[-2]) for c in candidates], [((386, 387), 'esphome')])
-        self.assertEqual(r.validate_findings([[1, 'optional', 1, 2]], candidates), [[1, 'optional', 1, 2]])
+        self.assertEqual(r.validate_findings([[1, 'unknown', 1, 2]], candidates), [[1, 'unknown', 1, 2]])
         with self.assertRaisesRegex(r.Closed, 'claim span'):
-            r.validate_findings([[1, 'optional', 1, 1]], candidates)
+            r.validate_findings([[1, 'unknown', 1, 1]], candidates)
 
     def test_narrative_example_blocks_and_inline_code_never_become_claims(self):
         text = ('Example transcript:\n\n'
@@ -504,7 +522,7 @@ script sample:
 
         def rows(payload, start):
             evidence = prompt(payload)
-            result = [[item['ref'], 'none', 0, 0] for item in evidence]
+            result = [dismiss_if_allowed(item) for item in evidence]
             item, = [item for item in evidence if item.get('section_heading') == '## Usage view']
             self.assertEqual(item['allowed'], ['unknown'])
             result[item['ref'] - 1] = [item['ref'], 'unknown', start, 2]
@@ -542,16 +560,17 @@ script sample:
 
         def provider(payload, shorten=False):
             evidence = prompt(payload)
-            rows = [[item['ref'], 'none', 0, 0] for item in evidence]
+            rows = [dismiss_if_allowed(item) for item in evidence]
             item, = [item for item in evidence if note.splitlines()[0] == item['lines'][0]]
             self.assertEqual(item['lines'], note.splitlines()[:3])
             rows[item['ref'] - 1] = [item['ref'], 'optional', 1, 1 if shorten else len(item['lines'])]
             return reply(rows)
 
-        packet, chunks = analyse(raw=raw, provider=provider)
-        with self.assertRaisesRegex(r.Closed, 'claim span'):
-            analyse(raw=raw, provider=lambda payload: provider(payload, shorten=True))
-        report = r.render(packet, SHA, CONF, chunks)[1]
+        with reviewed_passages(notes, ('energy', '\n'.join(note.splitlines()[:3]))):
+            packet, chunks = analyse(raw=raw, provider=provider)
+            with self.assertRaisesRegex(r.Closed, 'claim span'):
+                analyse(raw=raw, provider=lambda payload: provider(payload, shorten=True))
+            report = r.render(packet, SHA, CONF, chunks)[1]
         for qualifier in note.splitlines()[1:3]:
             self.assertIn(qualifier, report)
         self.assertIn('meet the cited access and setup requirements', report)
@@ -599,11 +618,17 @@ script sample:
                             choice = disposition if offered == item else 'optional'
                             rows.append([offered['ref'], choice, 1, len(offered['lines'])])
                         else:
-                            rows.append([offered['ref'], 'none', 0, 0])
+                            rows.append(dismiss_if_allowed(offered))
                     return reply(rows)
 
-                packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
-                report = r.render(packet, SHA, config, chunks)[1]
+                # The separate meter view is independent; the focal item is reviewed
+                # only where its explicitly cited prerequisite is attributable.
+                audited = [('energy', 'The Energy dashboard now adds a meter view.')]
+                if disposition == 'optional':
+                    audited.append((symbol, f'{claim}\n{condition}'))
+                with reviewed_passages(notes, *audited):
+                    packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
+                    report = r.render(packet, SHA, config, chunks)[1]
                 row = report.split(claim, 1)[1].split('\n', 2)
                 self.assertIn(condition, row[0])
                 self.assertNotIn(other, report)
@@ -646,15 +671,17 @@ script sample:
                         elif item['symbol'] == 'esphome':
                             rows.append([item['ref'], 'optional', 1, len(item['lines'])])
                         else:
-                            rows.append([item['ref'], 'none', 0, 0])
+                            rows.append(dismiss_if_allowed(item))
                         self.assertNotIn('Discord server', passage)
                         self.assertNotIn('disables all meters', passage)
                     return reply(rows)
 
                 generate = Mock(side_effect=provider)
-                packet, chunks = r.analyse(public_api, raw, generate, SHA, MONTH, config)
-                generate.assert_called_once()
-                report = r.render(packet, SHA, config, chunks)[1]
+                # The Energy requirements and community example do not govern RF.
+                with reviewed_passages(notes, ('esphome', rf)):
+                    packet, chunks = r.analyse(public_api, raw, generate, SHA, MONTH, config)
+                    generate.assert_called_once()
+                    report = r.render(packet, SHA, config, chunks)[1]
                 excerpt, advice, _ = report.split(claim, 1)[1].split('\n', 2)
                 self.assertIn(condition.lstrip('- '), excerpt)
                 self.assertIn('could not be verified', advice)
@@ -764,9 +791,10 @@ script sample:
                     return reply(rows)
 
                 generate = Mock(side_effect=provider)
-                packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
-                                           generate, SHA, MONTH, config)
-                report = r.render(packet, SHA, config, chunks)[1]
+                with reviewed_passages(notes, *([('esphome', rf)] if independent else [])):
+                    packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                               generate, SHA, MONTH, config)
+                    report = r.render(packet, SHA, config, chunks)[1]
                 generate.assert_called_once()
                 self.assertEqual(set(offers), {'esphome', 'mqtt'} if shared else {'esphome'})
                 if shared:
@@ -835,14 +863,117 @@ script sample:
                     self.assertIn('No trial recommended', defended)
                     self.assertNotIn('try receiving a known signal', defended)
 
+    def test_trial_and_governing_citations_are_bound_to_the_original_document(self):
+        claim = 'ESPHome devices can now receive radio-frequency signals.'
+        requirement = 'Only administrators may use the new ESPHome radio-frequency receiver.'
+        reference = '[receiver requirements](#receiver-requirements)'
+        linked = f'{claim[:-1]}, subject to the {reference}.'
+        head = '## Receiver support\n'
+        peer = f'\n\n## Receiver requirements\n{requirement}'
+        marker = '## Backward-incompatible changes'
+
+        def document(section):
+            return NOTES.replace(marker, f'{head}{section}\n\n{marker}')
+
+        independent = document(claim)
+        first = independent.splitlines().index(claim) + 1
+        reviewed = {r.digest(independent): {('esphome', first, first)}}
+        variants = {
+            'independent': (independent, True, None),
+            'peer link': (document(linked + peer), False, first + 2),
+            'peer wording': (document(claim + peer), False, first + 2),
+            'nested': (document(linked + peer.replace('## ', '### ')), False, first + 2),
+            'missing': (document(linked), False, None),
+            'ambiguous': (document(linked + '\n\n## Receiver requirements\nFirst account.\n\n'
+                                    '## Receiver requirements\nSecond account.'), False, None),
+            'other patch': (document(linked) + f'\n## Patch releases\n### Receiver requirements\n{requirement}\n',
+                            False, None),
+            'elsewhere changed': (independent.replace('## All changes',
+                                      '## Receiver requirements\n' + requirement + '\n\n## All changes'),
+                                  False, independent.splitlines().index('## All changes') + 1),
+            'unreviewed independent': (independent, False, None),
+        }
+        for name, (notes, trial, target) in variants.items():
+            with self.subTest(name=name), patch.object(r, 'REVIEWED_NARRATIVE',
+                    {} if name == 'unreviewed independent' else reviewed, create=True):
+                offers = []
+
+                def provider(payload):
+                    offers.extend(prompt(payload))
+                    return reply([[o['ref'], 'optional' if o['symbol'] == 'esphome' and
+                                   'optional' in o['allowed'] else 'unknown', 1, len(o['lines'])]
+                                  for o in offers])
+
+                config = r.Inventory(['esphome'])
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                           generate, SHA, MONTH, config)
+                report = r.render(packet, SHA, config, chunks)[1]
+                generate.assert_called_once()
+                offer, = [o for o in offers if o['symbol'] == 'esphome']
+                row = next(line for line in report.splitlines() if '**`esphome`**' in line)
+                self.assertIn(f'#L{first}-L', row)
+                self.assertEqual('optional' in offer['allowed'], trial)
+                self.assertEqual('try receiving a known signal' in report, trial)
+                if trial:
+                    self.assertIn('No compatible radio hardware or live device was verified', report)
+                else:
+                    self.assertEqual(offer['allowed'], ['unknown'])
+                    self.assertIn('No trial recommended for this item', report)
+                    forced = [[n, 'optional', f, l] if n == offer['ref'] else [n, d, f, l]
+                              for n, d, f, l in packet['findings']]
+                    with self.assertRaises(r.Closed):
+                        r.render(dict(packet, findings=forced), SHA, config, chunks)
+                    with patch.object(r, 'validate_findings', return_value=[[offer['ref'], 'optional', 1, 1]]):
+                        defended = r.render(packet, SHA, config, chunks)[1]
+                    self.assertNotIn('try receiving a known signal', defended)
+                if target:
+                    self.assertIn(requirement, json.dumps(offer))
+                    self.assertIn(requirement, row)
+                    self.assertIn(f'#L{target}-L{target + 1})', row)
+                if name in ('missing', 'ambiguous', 'other patch'):
+                    self.assertIn('#receiver-requirements', json.dumps(offer))
+                    self.assertIn('receiver-requirements', row)
+                    self.assertIn('target not verified', row)
+                    self.assertEqual(row.count('.markdown#L'), 2)  # Focal range and its heading only.
+                    self.assertNotIn(requirement, json.dumps(offer))
+                if trial:
+                    # Change only the unpartitioned document entry. The packet covers it too,
+                    # even when the ordinary finding chunks are unchanged.
+                    changed = [(kind, start, end, text + '\n' if kind == 'notes-document' else text)
+                               for kind, start, end, text in chunks]
+                    with self.assertRaisesRegex(r.Closed, 'evidence changed'):
+                        r.render(packet, SHA, config, changed)
+
+    def test_titled_note_panel_does_not_bypass_document_trial_authority(self):
+        notes = NOTES.replace('"MQTT"', '"ESPHome"').replace(
+            'MQTT action `mqtt.publish` now rejects retained messages with an empty payload.\n'
+            'Existing calls with a nonempty payload are unaffected.',
+            'ESPHome devices can now receive radio-frequency signals.')
+
+        def provider(payload):
+            return reply([[item['ref'], 'before', 1, len(item['lines'])]
+                          if item['symbol'] == 'esphome' else dismiss_if_allowed(item)
+                          for item in prompt(payload)])
+
+        config = r.Inventory(['esphome'])
+        packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                   provider, SHA, MONTH, config)
+        report = r.render(packet, SHA, config, chunks)[1]
+        self.assertIn('now receive radio-frequency signals', report)
+        self.assertIn('No trial recommended for this item', report)
+        self.assertNotIn('test that same path', report)
+
     def test_reviewed_unrestricted_list_proof_does_not_transfer_to_edited_context(self):
         rf = '- **[ESPHome]** devices can now receive radio-frequency signals.'
         mqtt = '- **[MQTT]** now adds a diagnostic view.'
         frame = '## Highlights\n\nTwo highlights from the release:\n\n'
         section = f'{frame}{rf}\n{mqtt}'
+        marker = '## Backward-incompatible changes'
+        reviewed_notes = NOTES.replace(marker, f'{section}\n\n{marker}')
         # Audit for this synthetic proof: introduction is editorial only, the RF bullet concerns
         # reception alone, and the MQTT bullet concerns a diagnostic view alone. There are no
-        # omitted prerequisites or sibling dependencies. Bind that judgement to the whole section.
+        # omitted prerequisites or sibling dependencies. Bind advice to the entire document.
         proof = {r.digest(section): (4, 6)}
         variants = (
             (section, None),
@@ -852,7 +983,8 @@ script sample:
              'Full-access accounts alone can use these'),
         )
         for source, condition in variants:
-            with self.subTest(condition=condition), patch.dict(r.REVIEWED_HIGHLIGHT_LISTS, proof):
+            with (self.subTest(condition=condition), patch.dict(r.REVIEWED_HIGHLIGHT_LISTS, proof),
+                  reviewed_passages(reviewed_notes, ('esphome', rf))):
                 notes = NOTES.replace('## Backward-incompatible changes',
                     f'{source}\n\n## Backward-incompatible changes')
                 config = r.Inventory(['esphome', 'mqtt'])
@@ -903,9 +1035,11 @@ script sample:
                           for item in prompt(payload)])
 
         generate = Mock(side_effect=provider)
-        packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
-                                   generate, SHA, MONTH, config)
-        report = r.render(packet, SHA, config, chunks)[1]
+        # The timer restriction concerns a different device behavior, not RF reception.
+        with reviewed_passages(notes, ('esphome', rf)):
+            packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
+                                       generate, SHA, MONTH, config)
+            report = r.render(packet, SHA, config, chunks)[1]
         generate.assert_called_once()
         self.assertIn('try receiving a known signal', report)
         self.assertIn('No compatible radio hardware or live device was verified', report)
@@ -927,7 +1061,7 @@ script sample:
             def provider(payload):
                 rows = []
                 for item in prompt(payload):
-                    if item['allowed'] == ['unknown']:
+                    if item.get('section_heading') == '## Usage view':
                         if long:
                             self.assertEqual(item['lines'][0], 'Source retained for manual review.')
                             self.assertNotIn(end, item['lines'])
@@ -935,7 +1069,7 @@ script sample:
                             self.assertEqual(item['lines'], [claim, middle, end])
                         rows.append([item['ref'], 'unknown', 1, len(item['lines'])])
                     else:
-                        rows.append([item['ref'], 'none', 0, 0])
+                        rows.append(dismiss_if_allowed(item))
                 return reply(rows)
 
             packet, chunks = analyse(raw=raw, provider=provider)
@@ -980,7 +1114,7 @@ script sample:
                     self.assertEqual(['unknown'], item['allowed'])
                     result.append([item['ref'], 'unknown', 1, len(item['lines'])])
                 else:
-                    result.append([item['ref'], 'none', 0, 0])
+                    result.append(dismiss_if_allowed(item))
             return reply(result)
 
         raw = lambda path: notes if '/_posts/' in path else LOG
@@ -1022,11 +1156,12 @@ script sample:
                         if item['symbol'] == 'esphome' and change in ' '.join(item['lines']) and disposition != 'none':
                             rows.append([item['ref'], disposition, 1, len(item['lines'])])
                         else:
-                            rows.append([item['ref'], 'none', 0, 0])
+                            rows.append(dismiss_if_allowed(item))
                     return reply(rows)
 
-                packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
-                report = r.render(packet, SHA, config, chunks)[1]
+                with reviewed_passages(notes, ('esphome', f'ESPHome devices {change}.')):
+                    packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
+                    report = r.render(packet, SHA, config, chunks)[1]
                 self.assertIn(expected, report)
                 self.assertNotIn('no change is needed to keep the current setup', report)
                 if 'no longer' in change:
@@ -1079,7 +1214,7 @@ class ChangeUnitLedger(unittest.TestCase):
                 if 'Supervisor' in item['context']:
                     seen.append(item['evidence_kind'])
                     self.assertNotIn(self.CREDIT, item['lines'])
-            return reply([[row['ref'], 'none', 0, 0] for row in prompt(payload)])
+            return reply([dismiss_if_allowed(row) for row in prompt(payload)])
 
         body = self.run_panel(dismiss)
         self.assertEqual(seen, ['repo-hint', 'unmapped', 'unmapped'])
@@ -1120,7 +1255,7 @@ class ChangeUnitLedger(unittest.TestCase):
                     credit = lines.index(self.CREDIT) + 1 if self.CREDIT in lines else len(lines) + 1
                     rows.append([item['ref'], 'before', credit, credit])
                 else:
-                    rows.append([item['ref'], 'none', 0, 0])
+                    rows.append(dismiss_if_allowed(item))
             return reply(rows)
 
         with self.assertRaisesRegex(r.Closed, 'excerpt'):
@@ -1134,7 +1269,7 @@ class ChangeUnitLedger(unittest.TestCase):
                     change = item['lines'].index(self.ADMIN) + 1
                     rows.append([item['ref'], 'before', change, change])
                 else:
-                    rows.append([item['ref'], 'none', 0, 0])
+                    rows.append(dismiss_if_allowed(item))
             return reply(rows)
 
         body = self.run_panel(select_change_only)

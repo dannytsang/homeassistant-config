@@ -63,6 +63,7 @@ FEATURES = {'mcp': r'(?:MCP|Model Context Protocol)(?: server)?',
             'energy': r'Energy (?:dashboard|cards|settings)'}
 DOC_NAMES = {'notes': 'Official monthly release notes', 'changes': 'Official monthly changelog',
              'patch': 'Exact patch notes'}
+Candidate = tuple[str, int, int, str, list[str], str, str]
 PACKET_FIELDS = {'version', 'released', 'config', 'site', 'post_day', 'source_digest', 'findings', 'ci'}
 
 
@@ -355,6 +356,9 @@ def evidence(api, raw, exact, *, pinned_site=None):
     require(matches(SHA, site), 'Official website source revision was not verified')
     post, changes = paths(tag, day)
     notes, changelog = raw(f'{SITE}/{site}/{post}'), raw(f'{SITE}/{site}/{changes}')
+    # Keep original coordinates and bytes, including material the monthly
+    # partition omits. This evidence is hashed in the packet but never sent wholesale.
+    document = ('notes-document', 1, notes.rstrip('\n').count('\n') + 1, notes)
     chunks = monthly_sections(notes, changelog, f'{year}.{month}')
     if patch != '0':
         patch_text = exact.get('body')
@@ -363,7 +367,7 @@ def evidence(api, raw, exact, *, pinned_site=None):
         # Monthly files are validated for context and linked, but must never support a patch finding.
         chunks = list(sections(patch_text, 'patch'))
     require(0 < len(chunks) <= MAX_SECTIONS, 'Official source exceeded its section budget')
-    return site, day, chunks
+    return site, day, chunks if patch != '0' else [document, *chunks]
 
 
 def git(*args):
@@ -570,9 +574,17 @@ LIST_MARKER = re.compile(r'^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+')
 # changes and any qualifications for its own named subjects (some group several
 # integrations); no bullet sets a condition for another. In particular L386's RF
 # capability is not limited by the separate Matter/Tuya/Shelly device conditions.
-# Bind the reviewed list interval to the *whole* parent, not a bullet or phrase.
+# This interval identifies the reviewed editorial list, not permission to advise.
 REVIEWED_HIGHLIGHT_LISTS = {
     'aef1a05d3350c427d2b37b61cffedd6aa2fc00078cc5c92e8e940af7fedcdca9': (142, 174),
+}
+# Full post review: L386 is the only RF/433 MHz capability claim. Other
+# receiver passages are for infrared products; other ESPHome passages govern
+# voice timers or Bluetooth proxies. Admin restrictions govern AI/Supervisor,
+# not radio reception. The ESPHome reference at L489 is general documentation,
+# not an access rule. Advice still requires compatible hardware; none is inferred.
+REVIEWED_NARRATIVE = {
+    'dd0f1d5e75405f7aeff7e9d4242ead7f1e5f9cca8c94874cceaf909a90a0879c': {('esphome', 386, 386)},
 }
 APP_USER = re.compile(r'^If you (?:use|run) the (?:community )?(?:add-on|app)\b', re.IGNORECASE)
 APP_DEVELOPER = re.compile(r'^For (?:add-on|app) developers:', re.IGNORECASE)
@@ -707,6 +719,40 @@ def list_layout(lines, reviewed):
 
 
 @dataclass(frozen=True)
+class NarrativeDocument:
+    identity: str
+    raw: tuple[str, ...]
+    prose: tuple[str, ...]
+    # One-based heading coordinates. Retain duplicates rather than guessing.
+    headings: tuple[tuple[int, int, str], ...]
+    base_ranges: tuple[tuple[int, int], ...]
+
+    @classmethod
+    def index(cls, text, base_ranges):
+        raw = tuple(line.rstrip('\r') for line in text.rstrip('\n').split('\n'))
+        prose, boundaries, _, _ = narrative_blocks('\n'.join(raw), '', '')
+        headings = []
+        for i, line in enumerate(raw):
+            heading = re.fullmatch(r'(#{1,6})[ \t]+(.+?)\s*#*\s*', line)
+            if heading and (i in boundaries or prose[i]):
+                title = heading[2]
+                anchor = re.sub(r'[^\w -]', '', title.casefold()).replace(' ', '-')
+                headings.append((i + 1, len(heading[1]), anchor))
+                prose[i] = line
+        return cls(digest(text), raw, tuple(prose), tuple(headings), base_ranges)
+
+    def section(self, first, *, depth=6):
+        stop = next((line for line, level, _ in self.headings if line > first and level <= depth),
+                    len(self.prose) + 1)
+        while stop > first + 1 and not self.raw[stop - 2].strip():
+            stop -= 1
+        return stop - 1, self.prose[first - 1:stop - 1]
+
+    def belongs_to_base(self, first, last):
+        return any(a <= first <= last <= b for a, b in self.base_ranges)
+
+
+@dataclass(frozen=True)
 class NarrativeSource:
     # Original body coordinates and text, not reconstructed from the selected claim.
     start: int
@@ -715,10 +761,11 @@ class NarrativeSource:
     heading: str
     heading_line: int
     audited: tuple[int, int] | None = None
+    document: NarrativeDocument | None = None
 
 
-def advice_evidence(focal, governing):
-    """One authority rule for narrative advice, independent of model selection."""
+def section_evidence(focal: Candidate, governing: NarrativeSource | None) -> Candidate:
+    """Keep local passage context; this alone never authorises a trial."""
     if governing is None:
         return focal  # Structured changelog entries and explicitly scoped details entries.
     doc, first, last, heading, claim, symbol, kind = focal
@@ -753,11 +800,88 @@ def advice_evidence(focal, governing):
     return doc, start, end, heading, prose, symbol, kind
 
 
+def advice_evidence(focal: Candidate, governing: NarrativeSource | None) -> Candidate:
+    """Trial authority comes from an audit of the full original note, not the model or parser."""
+    candidate = section_evidence(focal, governing)
+    if governing is None or allowed_dispositions(candidate) == {'unknown'}:
+        return candidate
+    if reviewed_narrative(candidate, governing):
+        return candidate
+    return (*candidate[:-1], 'unresolved-narrative')
+
+
+def reviewed_narrative(candidate: Candidate, governing: NarrativeSource | None) -> bool:
+    document = governing.document if governing else None
+    _, first, last, _, lines, symbol, _ = candidate
+    return (document is not None and (symbol, first, last) in REVIEWED_NARRATIVE.get(document.identity, ())
+            and tuple(line.strip() for line in lines) == tuple(line.strip() for line in document.raw[first - 1:last]))
+
+
+def document_context(governing: NarrativeSource | None, candidate: Candidate):
+    """Expose separately citable context without using reference discovery as permission."""
+    if governing is None or governing.document is None or allowed_dispositions(candidate) != {'unknown'}:
+        return []
+    document = governing.document
+    _, first, last, _, _, symbol, _ = candidate
+    rows = []
+    linked_ranges = set()
+
+    def add(left, right, lines, **kind):
+        masked = any(raw.strip() and not line for raw, line in
+                     zip(document.raw[left - 1:right], lines, strict=True))
+        excerpt = public_excerpt(lines) if len(lines) <= 8 and not masked else ''
+        rows.append(dict(kind, first=left, last=right, excerpt=excerpt))
+        linked_ranges.add((left, right))
+
+    # Resolve only uniquely indexed same-document heading references. Preserve
+    # unresolved anchors as text; inference from an absent link is never positive proof.
+    inline = r'\[([^\]\n]+)\]\(<?#([^\s)>]+)>?(?:[ \t]+"[^"\n]*")?\)'
+    for label, target in dict.fromkeys(re.findall(inline, '\n'.join(document.prose[first - 1:last]))):
+        reference = f'{label} (#{target})'
+        matches = [(line, level) for line, level, anchor in document.headings if anchor == target]
+        if len(matches) != 1:
+            rows.append({'reference': reference})
+            continue
+        left, level = matches[0]
+        right, lines = document.section(left, depth=level)
+        if document.belongs_to_base(left, right):
+            add(left, right, lines, reference=reference)
+        else:
+            rows.append({'reference': reference})
+    require(len(rows) <= 16, 'Narrative reference budget exceeded; no partial review was published')
+
+    # Collect other sections naming the subject, even if no link was supplied.
+    # This is a navigation aid, not a claim that the same condition applies or
+    # that unnamed/pronominal references in the document have been exhausted.
+    related = []
+    for left, _, _ in document.headings:
+        if left == governing.heading_line or left in range(first, last + 1):
+            continue
+        right, lines = document.section(left)
+        if (not document.belongs_to_base(left, right) or (right >= first and left <= last)
+                or any(a <= left <= b for a, b in linked_ranges)):
+            continue
+        text = without_link_targets('\n'.join(lines))
+        if (re.search(FEATURES[symbol], text, re.IGNORECASE) if symbol in FEATURES
+                else subject_matches(symbol, text)):
+            related.append((left, right, lines))
+    for left, right, lines in related[:3]:
+        add(left, right, lines, related=True)
+    if len(related) > 3:
+        rows.append({'more': len(related) - 3})
+    return rows
+
+
 def release_units(chunks):
     group = ''
     fence = ''
     html_end = ''
+    document = None
     for doc, start, end, text in chunks:
+        if doc == 'notes-document':
+            document = NarrativeDocument.index(text, tuple((left, right) for name, left, right, _ in chunks
+                                                            if name == 'notes'))
+            continue
         if doc in ('changes', 'patch'):
             for number, line in enumerate(text.splitlines(), start):
                 if re.match(r'^#{2,4} ', line):
@@ -789,7 +913,8 @@ def release_units(chunks):
                 for left, right, lines in changes:
                     yield doc, left, right, context, lines, None
         else:
-            reviewed = REVIEWED_HIGHLIGHT_LISTS.get(digest(text))
+            reviewed = (REVIEWED_HIGHLIGHT_LISTS.get(digest(text))
+                        if document and document.identity in REVIEWED_NARRATIVE else None)
             original = text.split('\n')
             section_heading = original[0] if re.match(r'^#{1,2}\s', original[0]) else ''
             # Capture the body before selection. Its first top-level heading is
@@ -801,7 +926,7 @@ def release_units(chunks):
             while last_body > first_body and not original[last_body - 1].strip():
                 last_body -= 1
             source = NarrativeSource(start + first_body, tuple(original[first_body:last_body]),
-                                     tuple(prose[first_body:last_body]), section_heading, start)
+                                     tuple(prose[first_body:last_body]), section_heading, start, document=document)
             segments = ([(0, reviewed[0], False), (*reviewed, True), (reviewed[1], len(prose), False)]
                         if reviewed else [(0, len(prose), False)])
             for left, right, independent in segments:
@@ -809,7 +934,7 @@ def release_units(chunks):
                 for first, last, lines in narrative_passages(prose[left:right], cuts, start + left):
                     # Only the audit's exact interval may use its sibling-separation proof.
                     scope = (NarrativeSource(source.start, source.raw, source.prose, source.heading, source.heading_line,
-                                             (left - first_body, right - first_body))
+                                             (left - first_body, right - first_body), document)
                              if independent else source)
                     yield doc, first, last, heading, lines, scope
 
@@ -1222,6 +1347,8 @@ def model_findings(generate, config, chunks):
     # sending prose the provider cannot act on.
     annotated = [{'ref': ref, 'source': DOC_NAMES[doc], 'context': heading,
                   **({'section_heading': matches[ref - 1][1].heading} if matches[ref - 1][1] else {}),
+                  **({'document_context': related} if (related := document_context(matches[ref - 1][1], candidate))
+                     else {}),
                   'lines': (['Source retained for manual review.'] + [''] * (len(lines) - 1)
                             if kind == 'citation-only-narrative' else lines),
                   'symbol': symbol, 'evidence_kind': kind, 'fields_to_check': ACTION_FIELDS.get(symbol, ()),
@@ -1251,6 +1378,7 @@ def model_findings(generate, config, chunks):
             'migration or rollback passage; the report also cites the full entry with its continuations. '
             'For ordinary narrative, cite the entire offered range. Citation-only passages use a placeholder '
             'at line 1; select unknown and use line 1 through the final array position, including blank lines. '
+            'Supplemental document_context coordinates are for reading, not row selections. '
             'For unresolved, citation-only or adverse narrative, select unknown, not trial advice. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
@@ -1352,7 +1480,8 @@ def esphome_rf_effect(candidate):
     return 'uncertain'
 
 
-def recommendation(symbol, kind, disposition, base, config, excerpt, audience='', rf_effect=None):
+def recommendation(symbol, kind, disposition, base, config, excerpt, audience='', rf_effect=None,
+                   *, trial_authorized=True):
     links = [f'[{path}:{line}]({base}/{path}#L{line})' if line else f'[CI manifest]({base}/{path})'
              for path, line in config.facts.get(symbol, ())]
     pointer = ', '.join(links[:5])
@@ -1360,8 +1489,8 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         pointer += f' and {len(links) - 5} more checked-in matches'
     if kind in ('unresolved-narrative', 'citation-only-narrative') or not excerpt:
         where = f'Repository references: {pointer}. ' if pointer else ''
-        return (where + 'A prerequisite or the supporting wording could not be verified from a safe, '
-                'attributable excerpt. Confirm the scope and exact requirements in the cited source. '
+        return (where + 'Complete eligibility or the supporting wording could not be verified. '
+                'Confirm the scope and exact requirements in the cited source. '
                 'No trial recommended for this item; no live setup was verified.')
     if kind == 'adverse-narrative':
         where = f'Repository references: {pointer}. ' if pointer else ''
@@ -1372,7 +1501,8 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
                           and all(word in excerpt.casefold() for word in ('timer', 'reload')))
     # Unknown findings must not reach any trial or migration template. The voice
     # timer warning also calls for an applicability check, not a forced reload.
-    if disposition == 'unknown' or voice_timer_reload:
+    if disposition == 'unknown' or voice_timer_reload or (not trial_authorized
+            and kind not in ('action', 'custom', 'custom-api') and disposition not in MIGRATION_SIGNALS):
         where = f'Checked-in configuration hint: {pointer}. ' if pointer else ''
         if voice_timer_reload:
             check = ('If you use ESPHome voice timers, check which satellites and timer entities are in use '
@@ -1399,6 +1529,8 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         if disposition == 'rollback':
             return (where + verify + 'If it does, verify a pre-upgrade backup and rehearse restoring it; '
                     'do not assume a version downgrade alone will reverse the change.')
+        if not trial_authorized:
+            return where + verify + 'Review the cited migration steps and prerequisites before deciding on a trial.'
         return (where + verify + 'If it does, try the documented migration in a test instance and compare '
                 'the affected entities or automations before changing the live setup.')
     if kind == 'action':
@@ -1407,6 +1539,11 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
             fields.insert(0, 'retain')
         target = ' and '.join(f'`{field}`' for field in fields) or 'the effective inputs'
         stage = 'before upgrading' if disposition == 'before' else 'in a test instance'
+        if not trial_authorized:
+            return (f'Literal `{symbol}` action references in checked-in YAML: {pointer}. '
+                    f'Check {target} at those call sites against the cited condition before upgrading. '
+                    'If that condition cannot occur, no repository edit is indicated by this item. '
+                    'No trial recommended until eligibility is verified.')
         return (f'Literal `{symbol}` action references in checked-in YAML: {pointer}. The effective inputs were not inspected. '
                 f'Check {target} at those call sites {stage} against the condition in the cited change. '
                 'If that condition can occur, verify the documented behavior or migration with a representative call; '
@@ -1417,11 +1554,15 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
     if kind == 'custom':
         return (f'The CI manifest lists `{symbol}`{": " + pointer if pointer else ""}; installation is unverified. '
                 'If installed via HACS, compare its installed version and maintainer compatibility notes with this '
-                'Core change, then test startup and the affected behavior on a test instance.')
+                'Core change' + (', then test startup and the affected behavior on a test instance.'
+                                 if trial_authorized else '. No trial recommended until eligibility is verified.'))
     if kind == 'custom-api':
-        return (f'Compare the installed versions of custom components with the [CI inventory]({base}/.github/ci/external-integrations.json) '
-                'and their maintainer notes. If an installed component uses the affected API, exercise its setup '
-                'or reconfiguration on a test instance before upgrading. CI does not verify installed versions.')
+        inventory_link = f'[CI inventory]({base}/.github/ci/external-integrations.json)'
+        return (f'Compare the installed versions of custom components with the {inventory_link} and their maintainer notes. '
+                + ('If an installed component uses the affected API, exercise its setup or reconfiguration on a test '
+                   'instance before upgrading. ' if trial_authorized else
+                   'Confirm use of the affected API before deciding on a trial. ')
+                + 'CI does not verify installed versions.')
     if rf_effect:
         where = f'ESPHome repository hint: {pointer}. ' if pointer else ''
         if rf_effect == 'removal':
@@ -1484,6 +1625,8 @@ def render(packet, sha, config, chunks):
         lines.append('Findings use the initial monthly release sections, not later patch sections.')
         lines.append('Highlights without an attributable change statement were not assessed for applicability. '
                      f'They remain for [manual review in the complete official notes]({urls["notes"]}).')
+        lines.append('Narrative trials require reviewed evidence from the complete pinned post. '
+                     'Related passages are pointers, not a complete list of eligibility rules.')
     matches = candidate_matches(config, chunks)
     candidates = [advice_evidence(*match) for match in matches]
     findings = validate_findings(packet['findings'], candidates)
@@ -1525,6 +1668,19 @@ def render(packet, sha, config, chunks):
         if doc == 'patch' and (pr := re.search(r'\[(frontend)?#([1-9][0-9]{0,8})\]', source[0])):
             project = 'frontend' if pr[1] else 'core'
             reference += f' · [change #{pr[2]}](https://github.com/home-assistant/{project}/pull/{pr[2]})'
+        supplemental = []
+        for context in document_context(governing, candidate):
+            if 'more' in context:
+                supplemental.append(f'{context["more"]} more same-subject sections in the [pinned post]({urls[doc]}).')
+                continue
+            original = public_excerpt([context.get('reference', '')]) or 'Source reference'
+            if 'first' not in context:
+                supplemental.append(f'Original reference “{original}” (target not verified; see the pinned post).')
+                continue
+            target = f'{urls[doc]}#L{context["first"]}-L{context["last"]}'
+            link_label = 'Linked passage' if 'reference' in context else 'Possible related passage'
+            detail = f' “{context["excerpt"]}”' if context['excerpt'] else ' (read the full cited range)'
+            supplemental.append(f'[{link_label}]({target}){detail}.')
         label = 'Public source excerpt' if excerpt else 'Read the cited source; no safe short excerpt was available'
         if governing is not None and governing.heading and not governing.audited:
             if section_heading := public_excerpt([governing.heading]):
@@ -1539,9 +1695,13 @@ def render(packet, sha, config, chunks):
             # breaking entry into a generic household recommendation.
             unmatched.append(f'- [{subject}]({url})')
             continue
+        extra = ' ' + ' '.join(supplemental) if supplemental else ''
+        trial_authorized = doc != 'notes' or reviewed_narrative(candidate, governing)
+        advice = recommendation(symbol, kind, disposition, base, config, excerpt, audience, rf_effect,
+                                trial_authorized=trial_authorized)
         grouped[disposition].append(f'- **{subject}** — {reference}. '
-                                    f'{label}{": “" + excerpt + "”" if excerpt else "."}\n'
-                                    f'  {recommendation(symbol, kind, disposition, base, config, excerpt, audience, rf_effect)}')
+                                    f'{label}{": “" + excerpt + "”" if excerpt else "."}{extra}\n'
+                                    f'  {advice}')
     if config.external:
         names = ', '.join(f'`{name}`' for name in sorted(config.external & EXTERNAL_HINTS))
         grouped['custom'].append(f'- [CI inventory]({base}/.github/ci/external-integrations.json): {names}. '
