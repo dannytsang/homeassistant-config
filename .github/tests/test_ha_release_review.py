@@ -2,6 +2,7 @@
 import http.client
 import importlib
 import io
+from contextlib import contextmanager
 import json
 import os
 import sys
@@ -85,14 +86,23 @@ def dismiss_if_allowed(offer):
             [offer['ref'], 'unknown', 1, len(offer['lines'])])
 
 
+@contextmanager
 def reviewed_passages(notes, *passages):
     """Explicit test-only audits; callers name the complete justified spans."""
     entries = set()
+    actions = set()
     for symbol, text in passages:
         assert notes.count(text) == 1
         first = notes.count('\n', 0, notes.index(text)) + 1
-        entries.add((symbol, first, first + text.count('\n')))
-    return patch.dict(r.REVIEWED_NARRATIVE, {r.digest(notes): entries})
+        last = first + text.count('\n')
+        entries.add((symbol, first, last))
+        if symbol in ('esphome', 'energy', 'mcp'):
+            action = 'rf-receive' if symbol == 'esphome' else 'feature-evaluate'
+            actions.add((symbol, (first, last), (first, last), action))
+    identity = r.digest(notes)
+    with patch.dict(r.REVIEWED_NARRATIVE, {identity: entries}), \
+         patch.dict(r.REVIEWED_ACTIONS, {(MONTH, 'notes', identity): actions}):
+        yield
 
 
 def source(path):
@@ -196,6 +206,111 @@ class UpgradeBrief(unittest.TestCase):
         self.assertNotIn('empty payload', body)
         analyse(MONTH, provider, lambda p: source(p) + later)
         self.assertNotIn('LATER', json.dumps(prompt(provider.call_args.args[0])))
+
+    def test_patch_authority_denies_linked_or_changed_evidence_at_final_output(self):
+        change = '- Repair MQTT discovery reconnect ([#123458])'
+        independent = change + '\n\n## Receiver rules\nGeneral documentation.\n'
+        rule = 'Only administrators may enable the new receiver.'
+        linked = change.replace(' ([#', ', subject to the [receiver rules](#receiver-rules) ([#')
+        reference = linked.replace('](#receiver-rules)', '][rules]')
+        target = f'\n\n## Receiver rules\n{rule}\n'
+        config = r.Inventory(['mqtt'], {'mqtt.publish': [('packages/integrations/owntracks.yaml', 12)]})
+        proof = {(PATCH, 'patch', r.digest(independent)): {('mqtt', (1, 1), (1, 1), 'path-test')}}
+        cases = (
+            ('inline', linked + target, True, False),
+            ('reference', reference + target + '\n[rules]: #receiver-rules\n', True, False),
+            ('shortcut reference', reference.replace('[rules]', '') + target +
+             '\n[Receiver rules]: #receiver-rules\n', True, False),
+            ('missing', linked, False, False),
+            ('missing reference', reference + '\n[rules]: #missing\n', False, False),
+            ('duplicate heading', linked + target + target, False, False),
+            ('duplicate definition', reference + target + '\n[rules]: #receiver-rules\n[rules]: #other\n', False, False),
+            ('wrapped reference', change + '\n  Limited by [receiver rules](#receiver-rules).' + target, True, False),
+            ('changed away from the bullet', change + target, False, False),
+            ('independent', independent, False, True),
+        )
+        for name, notes, resolved, permitted in cases:
+            with self.subTest(name=name), patch.object(r, 'REVIEWED_ACTIONS', proof, create=True):
+                def api(path):
+                    data = public_api(path)
+                    return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
+
+                offers = []
+
+                def provider(payload):
+                    offers.extend(prompt(payload))
+                    return reply([[o['ref'], 'after' if 'after' in o['allowed'] else 'unknown',
+                                   1, len(o['lines'])] for o in offers])
+
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(api, source, generate, SHA, PATCH, config)
+                report = r.render(packet, SHA, config, chunks)[1]
+                generate.assert_called_once()
+                self.assertIn('Repair MQTT discovery reconnect', report)
+                self.assertIn('/releases/tag/2026.12.1)', report)
+                self.assertEqual('after' in offers[0]['allowed'], permitted)
+                self.assertEqual('test that same path' in report, permitted)
+                if permitted:
+                    self.assertIn('owntracks.yaml#L12', report)
+                    self.assertIn('These do not establish use of the affected path', report)
+                if resolved:
+                    self.assertIn(rule, json.dumps(offers))
+                    self.assertIn(rule, report)
+                    self.assertIn('#receiver-rules)', report)
+                    left = notes.splitlines().index('## Receiver rules') + 1
+                    self.assertIn(f'L{left}–L{left + 1}', report)
+                elif '[receiver rules]' in notes:
+                    self.assertIn('target not verified', report)
+                    self.assertNotIn('#receiver-rules)', report)
+                if not permitted:
+                    with patch.object(r, 'validate_findings', return_value=[[1, 'after', 1, 1]]):
+                        defended = r.render(packet, SHA, config, chunks)[1]
+                    self.assertIn('No trial recommended', defended)
+                    self.assertNotIn('test that same path', defended)
+                    if resolved:
+                        self.assertIn(rule, defended)
+                else:
+                    # Same focal text is insufficient if the exact version, action,
+                    # or the separately stored governing coordinates do not match.
+                    identity = r.digest(notes)
+                    mismatches = (
+                        {(MONTH, 'patch', identity): proof[PATCH, 'patch', identity]},
+                        {(PATCH, 'changes', identity): proof[PATCH, 'patch', identity]},
+                        {(PATCH, 'patch', identity): {('mqtt', (1, 1), (1, 2), 'path-test')}},
+                        {(PATCH, 'patch', identity): {('mqtt', (2, 2), (1, 1), 'path-test')}},
+                        {(PATCH, 'patch', identity): {('mqtt', (1, 1), (1, 1), 'rf-receive')}},
+                    )
+                    for mismatch in mismatches:
+                        with patch.object(r, 'REVIEWED_ACTIONS', mismatch), \
+                             patch.object(r, 'validate_findings', return_value=[[1, 'after', 1, 1]]):
+                            defended = r.render(packet, SHA, config, chunks)[1]
+                        self.assertIn('No trial recommended', defended)
+                        self.assertNotIn('test that same path', defended)
+
+    def test_structured_advice_does_not_execute_a_model_selected_action(self):
+        mqtt = '- Repair MQTT discovery reconnect ([#123458])'
+        action = '- Repair `mqtt.publish` retained payload validation ([#123455])'
+        custom = '- Fix OpenID Connect callback ([#123454])'
+        log = LOG.replace('### Frontend', f'{mqtt}\n{action}\n{custom}\n### Frontend')
+        config = r.Inventory(['mqtt', 'openid'], CONF.facts, ['openid'])
+
+        def provider(payload):
+            return reply([dismiss_if_allowed(o) for o in prompt(payload)])
+
+        packet, chunks = r.analyse(public_api, lambda p: NOTES if '/_posts/' in p else log,
+                                   provider, SHA, MONTH, config)
+        for ref, (focal, _) in enumerate(r.candidate_matches(config, chunks), 1):
+            doc, _, _, _, lines, symbol, kind = focal
+            if doc != 'changes' and kind != 'action':
+                continue
+            with self.subTest(doc=doc, symbol=symbol):
+                choice = 'custom' if kind == 'custom' else 'after'
+                with patch.object(r, 'validate_findings', return_value=[[ref, choice, 1, 1]]):
+                    defended = r.render(packet, SHA, config, chunks)[1]
+                self.assertIn(r.public_excerpt(lines), defended)
+                for forbidden in ('test that same path', 'representative call', 'test startup'):
+                    self.assertNotIn(forbidden, defended)
+                self.assertIn('No trial recommended', defended)
 
     def test_flat_historical_changelog_and_unpadded_month_link(self):
         tag = '2026.9.0'
@@ -444,8 +559,16 @@ script sample:
             return reply(rows)
         packet, chunks = analyse(raw=lambda p: notes if '/_posts/' in p else LOG, provider=provider)
         body = r.render(packet, SHA, CONF, chunks)[1]
-        self.assertIn('rehearse restoring it', body)
+        self.assertIn('do not assume a version downgrade alone will reverse the change', body)
+        self.assertNotIn('rehearse restoring it', body)
+        self.assertNotIn('exercise its setup', body)
         self.assertIn('does not verify installed versions', body)
+        ref = next(ref for ref, disposition, _, _ in packet['findings'] if disposition == 'rollback')
+        with patch.object(r, 'validate_findings', return_value=[[ref, 'rollback', 1, 1]]):
+            defended = r.render(packet, SHA, CONF, chunks)[1]
+        self.assertIn('cannot be undone by downgrading', defended)
+        self.assertIn('No rehearsal recommended', defended)
+        self.assertNotIn('rehearse restoring it', defended)
 
     def test_unmapped_changes_keep_citations_without_repeating_the_checklist(self):
         entry = 'This panel documents a change to a setup not found in the allowlisted hints.'
@@ -895,7 +1018,9 @@ script sample:
         }
         for name, (notes, trial, target) in variants.items():
             with self.subTest(name=name), patch.object(r, 'REVIEWED_NARRATIVE',
-                    {} if name == 'unreviewed independent' else reviewed, create=True):
+                    {} if name == 'unreviewed independent' else reviewed), patch.dict(r.REVIEWED_ACTIONS,
+                    {(MONTH, 'notes', r.digest(independent)):
+                     {('esphome', (first, first), (first, first), 'rf-receive')}}):
                 offers = []
 
                 def provider(payload):
