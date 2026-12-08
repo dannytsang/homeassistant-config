@@ -299,6 +299,61 @@ class FullMonthlyBrief(unittest.TestCase):
                                rf'\(https://github\.com/{r.SITE}/blob/{SITE}/'
                                rf'source/changelogs/core-2026\.12\.markdown#L{first}-L{first + 1}\)')
 
+    def test_changelog_only_household_checks_stay_visible_for_each_model_choice(self):
+        entries = (
+            ('esphome', 'Reloading the ESPHome integration now clears voice timers'),
+            ('supervisor', 'Supervisor now rejects `supervisor/api` requests by non-administrator users'),
+            ('mqtt', 'Repair MQTT discovery reconnect'),
+            ('esphome', 'Update ESPHome translations'),
+            ('supervisor', 'Update Supervisor translations'),
+        )
+        block = '\n'.join(f'- {change} ([#{123458 + i}])' for i, (_, change) in enumerate(entries))
+        log = LOG.replace('### Frontend', f'{block}\n### Frontend')
+        first = log[:log.index(block)].count('\n') + 1
+        config = r.Inventory(['esphome', 'supervisor', 'mqtt'], {
+            **CONF.facts, 'esphome': [('packages/integrations/esphome.yaml', 1)],
+            'supervisor': [('configuration.yaml', 3)],
+        })
+        raw = lambda path: NOTES if '/_posts/' in path else log
+        target = f'https://github.com/{r.SITE}/blob/{SITE}/source/changelogs/core-2026.12.markdown'
+        heading = '### Changelog evidence for manual review'
+        for choice in ('unknown', 'after', 'optional'):
+            with self.subTest(choice=choice):
+                def generate(payload):
+                    return selected_reply(payload, [(item['ref'], choice if choice in item['allowed'] else 'unknown')
+                                                    for item in prompt(payload)])
+
+                provider = Mock(side_effect=generate)
+                packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
+                _, body = r.render(packet, SHA, config, chunks)
+                provider.assert_called_once()
+                detailed, ledger = body.split(heading, 1)
+                rows = detailed.splitlines()
+                self.assertIn('No trial recommended for these entries', ledger)
+                self.assertNotIn('test that same path', body)
+                for i, (symbol, change) in enumerate(entries):
+                    line = first + i
+                    if i >= 2:
+                        self.assertRegex(ledger, rf'- \*\*`{symbol}`\*\*[^\n]*`{choice}`: '
+                                                 rf'[^\n]*\({re.escape(target)}#L{line}\)')
+                        continue
+                    citation = f'[Changelog]({target}#L{line}-L{line}) · model: `{choice}`'
+                    self.assertNotRegex(ledger, rf'{re.escape(target)}#L{line}(?:-L{line})?\)')
+                    index = next((j for j, row in enumerate(rows) if citation in row), None)
+                    self.assertIsNotNone(index, f'Missing detailed {symbol} citation')
+                    assert index is not None
+                    self.assertIn(f'**`{symbol}`**', rows[index])
+                    self.assertIn(change.replace('`', ''), rows[index])  # Sanitised public excerpt.
+                    advice = rows[index + 1]
+                    self.assertIn('No trial recommended', advice)
+                    if symbol == 'esphome':
+                        self.assertIn('If you use ESPHome voice timers, check which satellites and timer entities', advice)
+                        self.assertIn('live use was not verified', advice)
+                    else:
+                        self.assertIn('Check whether any custom client calls `supervisor/api` as a non-administrator '
+                                      'before upgrading', advice)
+                        self.assertIn('external clients and runtime use were not verified', advice)
+
 
 class UpgradeBrief(unittest.TestCase):
     def assert_owntracks_pointer(self, body, item):

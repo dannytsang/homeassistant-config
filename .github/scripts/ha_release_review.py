@@ -1765,6 +1765,28 @@ def repo_pointers(base, facts, *, index=None):
     return pointer
 
 
+def specific_repo_advice(symbol, kind, base, config, excerpt, *, repo_index):
+    """Return source-specific inspections, not generic advice or permission to trial."""
+    if kind != 'repo-hint':
+        return None
+    supervisor_api = symbol == 'supervisor' and 'supervisor/api' in excerpt and 'non-administrator' in excerpt
+    voice_timer_reload = symbol == 'esphome' and all(word in excerpt.casefold() for word in ('timer', 'reload'))
+    if not (supervisor_api or voice_timer_reload):
+        return None
+    facts, _ = repo_facts(config, symbol, kind)
+    pointer = repo_pointers(base, facts, index=repo_index)
+    if supervisor_api and pointer:
+        return (f'Checked-in Supervisor integration hint: {pointer}. This does not verify any client calls or account roles. '
+                'Check whether any custom client calls `supervisor/api` as a non-administrator before upgrading; '
+                'external clients and runtime use were not verified. No trial recommended for this item.')
+    if voice_timer_reload:
+        where = f'Checked-in configuration hint: {pointer}. ' if pointer else ''
+        return (where + 'If you use ESPHome voice timers, check which satellites and timer entities are in use '
+                'and read the cited reload warning before deciding whether it applies. '
+                'No trial recommended for this item; live use was not verified.')
+    return None
+
+
 def recommendation(symbol, kind, disposition, base, config, excerpt, audience='', rf_effect=None,
                    *, action=None, repo_index=None):
     facts, action_hint = repo_facts(config, symbol, kind)
@@ -1779,22 +1801,11 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         return (where + 'Check before upgrading whether the cited removal or replacement affects a workflow '
                 'you use. No live dependency was verified; do not assume the previous behavior still works. '
                 'No trial recommended for this item.')
-    if (kind == 'repo-hint' and symbol == 'supervisor' and pointer
-            and 'supervisor/api' in excerpt and 'non-administrator' in excerpt):
-        return (f'Checked-in Supervisor integration hint: {pointer}. This does not verify any client calls or account roles. '
-                'Check whether any custom client calls `supervisor/api` as a non-administrator before upgrading; '
-                'external clients and runtime use were not verified. No trial recommended for this item.')
-    voice_timer_reload = (kind == 'repo-hint' and symbol == 'esphome'
-                          and all(word in excerpt.casefold() for word in ('timer', 'reload')))
-    # Unknown findings must not reach any trial or migration template. The voice
-    # timer warning also calls for an applicability check, not a forced reload.
-    if (disposition == 'unknown' and kind != 'action') or voice_timer_reload or (action is None
+    # Unknown findings must not reach any trial or migration template.
+    if (disposition == 'unknown' and kind != 'action') or (action is None
             and kind not in ('action', 'custom', 'custom-api') and disposition not in MIGRATION_SIGNALS):
         where = f'Checked-in configuration hint: {pointer}. ' if pointer else ''
-        if voice_timer_reload:
-            check = ('If you use ESPHome voice timers, check which satellites and timer entities are in use '
-                     'and read the cited reload warning before deciding whether it applies.')
-        elif rf_effect == 'removal':
+        if rf_effect == 'removal':
             check = ('If your setup relies on the affected receiver, check hardware and firmware against the cited '
                      'limitation before upgrading; '
                      'do not assume it still works.')
@@ -1974,8 +1985,11 @@ def render(packet, sha, config, chunks):
         action = (reviewed_action(tag, focal, governing, candidate, disposition)
                   if excerpt and (first, last) == (1, len(source)) else None)
         contexts = document_context(governing, candidate)
-        if (doc == 'changes' and kind == 'repo-hint' and excerpt and action is None and not contexts
-                and rf_effect is None and disposition not in MIGRATION_SIGNALS):
+        # Resolve existing household inspections before deciding a changelog
+        # row is generic. The exact wording, not the file or model label, governs.
+        advice = specific_repo_advice(symbol, kind, base, config, excerpt, repo_index=repo_index)
+        if (doc == 'changes' and kind == 'repo-hint' and excerpt and advice is None and action is None
+                and not contexts and rf_effect is None and disposition not in MIGRATION_SIGNALS):
             # A generic repo hint licenses only manual inspection. Keep every
             # mapping and complete source range, without repeating boilerplate
             # or reproducing the changelog itself in the household checklist.
@@ -2026,8 +2040,9 @@ def render(packet, sha, config, chunks):
             unmatched.setdefault(selected, []).append(f'- [{subject}]({url}).{context_text}')
             continue
         extra = ' ' + ' '.join(supplemental) if supplemental else ''
-        advice = recommendation(symbol, kind, disposition, base, config, excerpt, audience, rf_effect,
-                                action=action, repo_index=repo_index)
+        if advice is None:
+            advice = recommendation(symbol, kind, disposition, base, config, excerpt, audience, rf_effect,
+                                    action=action, repo_index=repo_index)
         model = '' if patch else f' · model: `{selected}`'
         grouped[disposition].append(f'- **{subject}** — {reference}{model}. '
                                     f'{label}{": “" + excerpt + "”" if excerpt else "."}{extra}\n'
