@@ -65,14 +65,22 @@ def http_response(headers, body, status=b'200 OK'):
     return response
 
 
-def reply(rows=None, *, text=None, reason='STOP'):
+def reply(rows=None, *, text=None, reason='STOP', binding=None):
     if text is None:
-        text = json.dumps({'findings': rows})
+        text = json.dumps({'findings': rows, **({'offer_id': binding} if binding is not None else {})})
     return {'candidates': [{'finishReason': reason, 'content': {'parts': [{'text': text}]}}]}
 
 
+def request_offer(payload):
+    return json.loads(payload['contents'][0]['parts'][0]['text'])
+
+
 def prompt(payload):
-    return json.loads(payload['contents'][0]['parts'][0]['text'])['evidence']
+    return request_offer(payload)['evidence']
+
+
+def bound_reply(payload, rows):
+    return reply(rows, binding=request_offer(payload)['offer_id'])
 
 
 def selected_reply(payload, rows):
@@ -83,7 +91,7 @@ def selected_reply(payload, rows):
         item = items[ref]
         index = item['allowed'].index(label)
         result.append([ref, index + 1, item['excerpt_refs'][index]])
-    return reply(result)
+    return bound_reply(payload, result)
 
 
 def gemini_sample(payload):
@@ -344,7 +352,7 @@ class UpgradeBrief(unittest.TestCase):
             return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
 
         inventory = inventory or r.Inventory(['mqtt'])
-        generate = Mock(return_value=reply([]))
+        generate = Mock(side_effect=lambda payload: bound_reply(payload, []))
         packet, chunks = r.analyse(api, source, generate, SHA, PATCH, inventory)
         generate.assert_called_once()
         offer = json.loads(generate.call_args.args[0]['contents'][0]['parts'][0]['text'])
@@ -541,7 +549,8 @@ class UpgradeBrief(unittest.TestCase):
         too_large.assert_not_called()
 
     def test_no_candidates_is_distinct_from_verified_compatibility(self):
-        packet, chunks = r.analyse(public_api, source, Mock(return_value=reply([])), SHA, PATCH, r.Inventory([]))
+        provider = Mock(side_effect=lambda payload: bound_reply(payload, []))
+        packet, chunks = r.analyse(public_api, source, provider, SHA, PATCH, r.Inventory([]))
         body = r.render(packet, SHA, [], chunks)[1]
         self.assertIn('Manual review', body)
         self.assertNotIn('No action indicated', body)
@@ -552,14 +561,22 @@ class UpgradeBrief(unittest.TestCase):
         rows = [[n, 'none', 0, 0] for n in range(1, 301)]
         for returned, error in ((rows, None), (rows[:-1], 'incomplete candidate coverage'),
                                 (rows + [rows[-1]], 'candidate limit exceeded')):
-            provider = Mock(side_effect=lambda payload: selected_reply(payload, returned))
-            with self.subTest(row_count=len(returned)):
+            def respond(request, **kwargs):
+                payload = json.loads(request.data)
+                response = json.dumps(selected_reply(payload, returned)).encode()
+                self.assertLessEqual(len(request.data), 2_500_000)
+                self.assertLessEqual(len(response), 65_536)
+                self.assertEqual(payload['generationConfig']['maxOutputTokens'], 8192)
+                return fixed_http(response)
+
+            with self.subTest(row_count=len(returned)), patch.object(r.OPENER, 'open', side_effect=respond) as opener:
+                provider = r.gemini('fixture-key')
                 if error is None:
                     self.assertEqual(r.model_findings(provider, CONF, chunks[:300]), rows)
                 else:
                     with self.assertRaisesRegex(r.Closed, error):
                         r.model_findings(provider, CONF, chunks[:300])
-                provider.assert_called_once()
+                opener.assert_called_once()
         provider = Mock()
         with self.assertRaisesRegex(r.Closed, 'Candidate limit'):
             r.model_findings(provider, CONF, chunks)
@@ -567,17 +584,21 @@ class UpgradeBrief(unittest.TestCase):
 
     def test_invented_ids_prose_cross_scope_and_wrong_types_are_rejected(self):
         chunks = [('changes', 1, 2, '- MQTT discovery update ([#12345])\n- Unrelated update ([#12346])')]
-        cases = [[[2, 1, 1, 1]], [[True, 1, 1, 1]], [[1, 1, 2, 2]],
-                 [[1, 'before', 1, 1]], [[1, 1, 1, 1], [1, 2, 0, 0]],
-                 [[1, 1, 1, 1, '@all https://invalid.example']], [[1, 2, False, 0]]]
+        cases = [[[2, 1, 1]], [[True, 1, 1]], [[1, 1, 2]], [[1, 'before', 1]],
+                 [[1, 1, 1, '@all https://invalid.example']], [[1, 2, False]]]
         for rows in cases:
             with self.subTest(rows=rows), self.assertRaises(r.Closed) as exc:
-                r.model_findings(Mock(return_value=reply(rows)), CONF, chunks)
+                r.model_findings(lambda payload: bound_reply(payload, rows), CONF, chunks)
             self.assertNotIn('invalid.example', str(exc.exception))
-        for response in (reply([], reason='MAX_TOKENS'), reply(text='{"findings":[],"findings":[]}'),
-                         reply(text='{"findings":[],"text":"@everyone"}')):
-            with self.assertRaises(r.Closed):
-                r.model_findings(Mock(return_value=response), CONF, chunks)
+        with self.assertRaisesRegex(r.Closed, 'did not complete'):
+            r.model_findings(Mock(return_value=reply([], reason='MAX_TOKENS')), CONF, chunks)
+        for suffix in (',"findings":[]', ',"text":"@everyone"', ',"offer_id":"wrong"'):
+            def invalid_object(payload):
+                text = json.dumps({'offer_id': request_offer(payload)['offer_id'], 'findings': []})
+                return reply(text=text[:-1] + suffix + '}')
+
+            with self.subTest(suffix=suffix), self.assertRaises(r.Closed):
+                r.model_findings(invalid_object, CONF, chunks)
 
     def test_untrusted_release_text_is_data_and_not_rendered_as_commands_or_mentions(self):
         bad = NOTES.replace('Existing calls with a nonempty payload are unaffected.',
@@ -602,7 +623,7 @@ class UpgradeBrief(unittest.TestCase):
                 index = item['allowed'].index(choice)
                 self.assertIn('excerpt_refs', item)
                 rows.append([item['ref'], index + 1, item['excerpt_refs'][index]])
-            return fixed_http(json.dumps(reply(rows)).encode())
+            return fixed_http(json.dumps(bound_reply(payload, rows)).encode())
 
         with patch.object(r.OPENER, 'open', side_effect=respond) as opener:
             packet, chunks = analyse(provider=r.gemini('fixture-key'),
@@ -613,21 +634,20 @@ class UpgradeBrief(unittest.TestCase):
         self.assertIn(f'#L{line}-L{line}', body)
         self.assertIn('“Repair MQTT discovery reconnect”', body)
 
-    def test_http_rejects_excerpt_replay_and_wrong_finding_or_disposition(self):
-        def run(generate, log=LOG):
+    def test_http_rejects_wrong_finding_or_disposition(self):
+        def run(generate):
             with patch.object(r.OPENER, 'open', side_effect=generate) as opener:
                 try:
-                    return analyse(provider=r.gemini('fixture-key'),
-                                   raw=lambda path: NOTES if '/_posts/' in path else log)
+                    return analyse(provider=r.gemini('fixture-key'))
                 finally:
                     opener.assert_called_once()
 
         captured = []
 
         def respond(request, **kwargs):
-            offer = prompt(json.loads(request.data))
-            captured[:] = [[item['ref'], 1, item['excerpt_refs'][0]] for item in offer]
-            return fixed_http(json.dumps(reply(captured)).encode())
+            payload = json.loads(request.data)
+            captured[:] = [[item['ref'], 1, item['excerpt_refs'][0]] for item in prompt(payload)]
+            return fixed_http(json.dumps(bound_reply(payload, captured)).encode())
 
         run(respond)
         first, second, *_ = captured
@@ -641,12 +661,43 @@ class UpgradeBrief(unittest.TestCase):
         for row, error in bad_rows:
             rows = [row if original[0] == row[0] else original for original in captured]
             with self.subTest(row=row), self.assertRaisesRegex(r.Closed, error):
-                run(lambda *_args, **_kwargs: fixed_http(json.dumps(reply(rows)).encode()))
+                run(lambda request, **_kwargs: fixed_http(json.dumps(bound_reply(json.loads(request.data), rows)).encode()))
 
-        # Same candidate count/options and coordinates, different public wording.
-        with self.assertRaisesRegex(r.Closed, 'excerpt reference'):
-            run(lambda *_args, **_kwargs: fixed_http(json.dumps(reply(captured)).encode()),
-                LOG.replace('Repair OpenID Connect callback', 'Repair OpenID Connect redirect'))
+        with self.assertRaisesRegex(r.Closed, 'duplicate evidence matches'):
+            run(lambda request, **_kwargs: fixed_http(json.dumps(bound_reply(
+                json.loads(request.data), [first, first, *captured[2:]])).encode()))
+
+    def test_http_rejects_stale_offer_even_when_excerpt_reference_matches(self):
+        def chunks(fixture):
+            return [('changes', 1, 1, f'- Repair MQTT discovery on reconnect test fixture {fixture} ([#100001])')]
+
+        offered = []
+
+        def respond(request, **kwargs):
+            payload = json.loads(request.data)
+            item, = prompt(payload)
+            index = item['allowed'].index('after')
+            binding = request_offer(payload)['offer_id']
+            rows = [[item['ref'], index + 1, item['excerpt_refs'][index]]]
+            offered.append((binding, rows))
+            old_binding, old_rows = offered[0]
+            return fixed_http(json.dumps(reply(old_rows, binding=old_binding)).encode())
+
+        def run(fixture, response=respond):
+            with patch.object(r.OPENER, 'open', side_effect=response) as opener:
+                try:
+                    return r.model_findings(r.gemini('fixture-key'), CONF, chunks(fixture), MONTH)
+                finally:
+                    opener.assert_called_once()
+
+        self.assertEqual(run(19875), [[1, 'after', 1, 1]])
+        with self.assertRaisesRegex(r.Closed, 'offer identity'):
+            run(24451)
+        self.assertEqual(offered[0][1], offered[1][1])
+        self.assertNotEqual(offered[0][0], offered[1][0])
+        for binding in (None, False, '', '0' * 64):
+            with self.subTest(binding=binding), self.assertRaisesRegex(r.Closed, 'offer identity'):
+                run(19875, lambda *_args, **_kwargs: fixed_http(json.dumps(reply([None], binding=binding)).encode()))
 
     def test_http_keeps_manual_citation_without_suppressing_supported_advice(self):
         claim = 'ESPHome devices can now receive radio-frequency signals.'
@@ -725,7 +776,7 @@ class UpgradeBrief(unittest.TestCase):
         # Index 2 is valid for ref 2 in the same reply, but ref 1 has just one option.
         for invalid in (2, True, False, 0, -1, '1', 'unknown', 1.0, None, [], {}):
             with self.subTest(index=invalid):
-                generate = Mock(return_value=reply([[1, invalid, 1]]))
+                generate = Mock(side_effect=lambda payload: bound_reply(payload, [[1, invalid, 1]]))
                 with self.assertRaisesRegex(r.Closed, 'disposition option index is not allowed'):
                     r.model_findings(generate, CONF, chunks, MONTH)
                 generate.assert_called_once()
@@ -746,6 +797,9 @@ class UpgradeBrief(unittest.TestCase):
         payload = json.loads(request.data)
         schema = payload['generationConfig']['responseJsonSchema']
         self.assertFalse(schema['additionalProperties'])
+        self.assertEqual(schema['required'], ['offer_id', 'findings'])
+        self.assertEqual(schema['properties']['offer_id'], {'type': 'string'})
+        self.assertRegex(request_offer(payload)['offer_id'], r'^[0-9a-f]{64}$')
         findings = schema['properties']['findings']
         self.assertNotIn('maxItems', findings)
         self.assertEqual(findings['items'], {'type': 'array', 'minItems': 3, 'maxItems': 3,
@@ -1721,7 +1775,7 @@ script sample:
         self.assertEqual(r.candidate_evidence(r.Inventory([]), chunks)[0][1:3], (2, 3))
         for ref in (1, 2, 3):
             with self.assertRaisesRegex(r.Closed, 'excerpt'):
-                r.model_findings(Mock(return_value=reply([[1, 1, ref]])), r.Inventory([]), chunks)
+                r.model_findings(lambda payload: bound_reply(payload, [[1, 1, ref]]), r.Inventory([]), chunks)
 
 
 class ChangeUnitLedger(unittest.TestCase):
@@ -1788,7 +1842,7 @@ class ChangeUnitLedger(unittest.TestCase):
             item = next(item for item in prompt(payload) if item['symbol'] == 'supervisor')
             self.assertNotIn(self.CREDIT, item['lines'])
             credit = len(item['lines']) + 1
-            return reply([[item['ref'], item['allowed'].index('before') + 1, credit, credit]])
+            return bound_reply(payload, [[item['ref'], item['allowed'].index('before') + 1, credit, credit]])
 
         with self.assertRaisesRegex(r.Closed, 'row shape'):
             self.run_panel(select_credit)
