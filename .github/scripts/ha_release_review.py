@@ -602,6 +602,10 @@ REVIEWED_ACTIONS = {
     ('2026.11.1', 'patch', 'cfa5b2e76cb254677021347f2067a6dafcb7a27a8c96eef9a0678c66c6998987'):
         {('mqtt', (16, 16), (16, 16), 'path-test')},
 }
+# Dismissal and trial eligibility are separate audits. No exact patch findings
+# are currently audited as incidental. An unaudited match remains visible.
+REVIEWED_PATCH_DISMISSALS = {}
+
 APP_USER = re.compile(r'^If you (?:use|run) the (?:community )?(?:add-on|app)\b', re.IGNORECASE)
 APP_DEVELOPER = re.compile(r'^For (?:add-on|app) developers:', re.IGNORECASE)
 
@@ -786,10 +790,15 @@ class NarrativeSource:
     audited: tuple[int, int] | None = None
     document: NarrativeDocument | None = None
     structured: bool = False
+    unresolved: tuple[tuple[int, int], ...] = ()
 
 
 def section_evidence(focal: Candidate, governing: NarrativeSource | None) -> Candidate:
     """Keep local passage context; this alone never authorises a trial."""
+    if focal[0] == 'patch' and governing is not None:
+        doc, _, _, heading, _, symbol, kind = focal
+        return (doc, governing.start, governing.start + len(governing.raw) - 1,
+                heading, list(governing.prose), symbol, kind)
     if governing is None or governing.structured:
         return focal
     doc, first, last, heading, claim, symbol, kind = focal
@@ -857,6 +866,9 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate):
         rows.append(dict(kind, first=left, last=right, excerpt=excerpt))
         linked_ranges.add((left, right))
 
+    for left, right in governing.unresolved:
+        add(left, right, document.prose[left - 1:right], unresolved=True)
+
     # Resolve only uniquely indexed same-document heading references. Preserve
     # unresolved anchors as text; inference from an absent link is never positive proof.
     span = '\n'.join(document.prose[first - 1:last])
@@ -918,6 +930,48 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate):
     return rows
 
 
+def patch_passages(document):
+    """Index roots and context before filtering PR links or matching subjects.
+
+    An indented continuation belongs to its list item. Unattributed material
+    is separate possible context for either adjoining root in the same section.
+    """
+    roots = []
+    previous = gap = None
+    headings = {line for line, _, _ in document.headings}
+    definitions = {line for line, _, _ in document.definitions}
+    for number, (raw, prose) in enumerate(zip(document.raw, document.prose, strict=True), 1):
+        if number in headings:
+            previous = gap = None
+            continue
+        if not raw.strip() or number in definitions:
+            continue
+        expanded = raw.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip())
+        marker = LIST_MARKER.match(expanded[indent:]) if indent < 4 and prose else None
+        if marker and (previous is None or indent < previous[1]):
+            previous = (number, indent + marker.end(), {'before': gap, 'end': number})
+            roots.append(previous)
+            gap = None
+        elif previous is not None and gap is None and indent >= previous[1]:
+            previous[2]['end'] = number
+        else:
+            if gap is None:
+                gap = [number, number]
+                if previous is not None:
+                    previous[2]['after'] = gap
+            else:
+                gap[1] = number
+    for first, _, span in roots:
+        line = document.prose[first - 1]
+        if re.match(CHANGE_ENTRY, line):
+            last = span['end']
+            unresolved = tuple(tuple(row) for row in (span['before'], span.get('after')) if row)
+            yield 'patch', first, first, '', [line], NarrativeSource(
+                first, document.raw[first - 1:last], document.prose[first - 1:last], '', first,
+                document=document, structured=True, unresolved=unresolved)
+
+
 def release_units(chunks):
     group = ''
     fence = ''
@@ -937,8 +991,12 @@ def release_units(chunks):
             elif name == 'changes' and ranges:
                 ranges = ((ranges[0][0], ranges[-1][1]),)
             documents[name] = NarrativeDocument.index(text, ranges)
+            if name == 'patch':
+                yield from patch_passages(documents[name])
             continue
         document = documents.get(doc)
+        if doc == 'patch' and document is not None:
+            continue  # The full document has already been indexed across chunks.
         if doc in ('changes', 'patch'):
             for number, line in enumerate(text.splitlines(), start):
                 if re.match(r'^#{2,4} ', line):
@@ -1353,7 +1411,7 @@ def reviewed_action(version, focal, governing, candidate, disposition):
     else:
         return None
     document = governing.document if governing else None
-    if document is None or focal[0] != doc or not public_excerpt(lines):
+    if document is None or focal[0] != doc or governing.unresolved or not public_excerpt(lines):
         return None
     audits = REVIEWED_ACTIONS.get((version, doc, document.identity), ())
     if (symbol, focal[1:3], (first, last), action) not in audits:
@@ -1372,11 +1430,23 @@ def reviewed_action(version, focal, governing, candidate, disposition):
     return action
 
 
+def reviewed_patch_dismissal(version, match, candidate):
+    focal, scope = match
+    if scope is None or scope.document is None or scope.unresolved or scope.raw != scope.prose:
+        return False
+    rows = REVIEWED_PATCH_DISMISSALS.get((version, scope.document.identity), ())
+    return ((candidate[-2], focal[1:3], candidate[1:3]) in rows
+            and not is_breaking(candidate) and not document_context(scope, candidate))
+
+
 def offered_dispositions(version, match, candidate):
     options = allowed_dispositions(candidate)
     focal, scope = match
-    if candidate[0] == 'patch' and reviewed_action(version, focal, scope, candidate, 'after') is None:
-        options -= {'after', 'optional'}
+    if candidate[0] == 'patch':
+        if reviewed_action(version, focal, scope, candidate, 'after') is None:
+            options -= {'after', 'optional'}
+        if not reviewed_patch_dismissal(version, match, candidate):
+            options.discard('none')
     if 'none' in options and any('reference' in row for row in document_context(scope, candidate)):
         options.discard('none')  # Do not dismiss a finding carrying a possible requirement.
     return options
@@ -1730,6 +1800,8 @@ def render(packet, sha, config, chunks):
                   'This is not an exhaustive compatibility review or upgrade approval. Read the complete official notes.'])
     if patch:
         lines.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
+        lines.append('Screening starts from PR-linked change entries; other body text may provide context but '
+                     'is not exhaustively classified. An unaudited match is not counted as no action.')
     else:
         lines.append('Findings use the initial monthly release sections, not later patch sections.')
         lines.append('Highlights without an attributable change statement were not assessed for applicability. '
@@ -1750,6 +1822,12 @@ def render(packet, sha, config, chunks):
         candidate = advice_evidence(focal, governing)
         if disposition not in options[ref - 1]:
             disposition = 'unknown'
+        if (patch and disposition == 'unknown' and candidate[-1] == 'action'
+                and is_breaking(candidate) and not document_context(governing, candidate)
+                and governing and governing.raw == governing.prose):
+            # An explicit breaking change and exact checked-in action justify a
+            # manual check before upgrade, not dismissing it or trying it.
+            disposition = 'before'
         if disposition != 'none':
             first, last = 1, len(candidate[4])  # Decisions and advice use the full offered passage.
         rf_effect = (None if candidate[-1] in ('unresolved-narrative', 'citation-only-narrative')
@@ -1769,6 +1847,8 @@ def render(packet, sha, config, chunks):
         if panel_title(heading):
             first, last = 1, len(source)  # A short model selection must not remove conditions or exceptions.
         excerpt = '' if kind == 'citation-only-narrative' else public_excerpt(source[first - 1:last])
+        if doc == 'patch' and governing and governing.raw != governing.prose:
+            excerpt = ''  # Cite the range, but do not quote an incomplete governing passage.
         if not excerpt:
             disposition = 'unknown'
             if rf_effect:
@@ -1791,13 +1871,19 @@ def render(packet, sha, config, chunks):
                 continue
             link_label = 'Linked passage' if 'reference' in context else 'Possible related passage'
             if doc == 'patch':
-                target = f'{urls[doc]}#{urllib.parse.quote(context["anchor"], safe="-")}'
+                target = urls[doc]
+                if 'anchor' in context:
+                    target += '#' + urllib.parse.quote(context['anchor'], safe='-')
+                if context.get('unresolved'):
+                    link_label = 'Scope not established; possible governing passage'
                 link_label += f' (release body L{context["first"]}–L{context["last"]})'
             else:
                 target = f'{urls[doc]}#L{context["first"]}-L{context["last"]}'
             detail = f' “{context["excerpt"]}”' if context['excerpt'] else ' (read the full cited range)'
             supplemental.append(f'[{link_label}]({target}){detail}.')
         label = 'Public source excerpt' if excerpt else 'Read the cited source; no safe short excerpt was available'
+        if doc == 'patch' and not excerpt and (claim := public_excerpt(focal[4])):
+            label = f'Change summary from source: “{claim}”. Read the full cited range for governing context'
         if governing is not None and governing.heading and not governing.audited:
             if section_heading := public_excerpt([governing.heading]):
                 label = f'Section: [“{section_heading}”]({urls[doc]}#L{governing.heading_line}). {label}'

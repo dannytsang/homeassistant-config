@@ -287,6 +287,89 @@ class UpgradeBrief(unittest.TestCase):
                         self.assertIn('No trial recommended', defended)
                         self.assertNotIn('test that same path', defended)
 
+    def test_exact_patch_coverage_precedes_pr_filter_and_model_dismissal(self):
+        change = '- Repair MQTT discovery reconnect ([#123458])'
+        rule = 'Only administrators can use the repaired MQTT discovery reconnect path.'
+        heading = f'\n\n## Receiver rules\n{rule}'
+        inline = change.replace(' ([#', ', subject to the [receiver rules](#receiver-rules) ([#')
+        inventory = r.Inventory(['mqtt', 'esphome'], {})
+        cases = (
+            ('nested', f'{change}\n  - {rule}', 'L1–L2', False),
+            ('nested with own PR link', f'{change}\n  - {rule} ([#123460])', 'L1–L2', False),
+            ('wrapped', f'{change}\n  {rule}', 'L1–L2', False),
+            ('blank-separated continuation', f'{change}\n\n  {rule}', 'L1–L3', False),
+            ('ambiguous', f'{change}\n\n{rule}', 'L3–L3', True),
+            ('inline', inline + heading, 'L3–L4', False),
+            ('reference', inline.replace('](#receiver-rules)', '][rules]') + heading +
+             '\n\n[rules]: #receiver-rules', 'L3–L4', False),
+            ('separate untagged', f'{change}\n- Improve ESPHome pairing.', None, False),
+            ('separate tagged', f'{change}\n- Improve ESPHome pairing ([#123459])', None, False),
+        )
+        for name, notes, citation, ambiguous in cases:
+            with self.subTest(name=name):
+                offers = []
+
+                def api(path):
+                    data = public_api(path)
+                    return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
+
+                def provider(payload):
+                    offers.extend(prompt(payload))
+                    return reply([[o['ref'], 'unknown', 1, 1] for o in offers])
+
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(api, source, generate, SHA, PATCH, inventory)
+                generate.assert_called_once()
+                mqtt, = [o for o in offers if o['symbol'] == 'mqtt']
+                self.assertNotIn('ESPHome', json.dumps(mqtt))
+                self.assertEqual(len(offers), 2 if name == 'separate tagged' else 1)
+                self.assertNotIn('none', mqtt['allowed'])
+                ref = mqtt['ref']
+                rows = [[ref, 'none', 0, 0] if row[0] == ref else row for row in packet['findings']]
+                reject = Mock(return_value=reply(rows))
+                with self.assertRaisesRegex(r.Closed, 'disposition is not allowed'):
+                    r.analyse(api, source, reject, SHA, PATCH, inventory)
+                reject.assert_called_once()
+                with self.assertRaisesRegex(r.Closed, 'disposition is not allowed'):
+                    r.render({**packet, 'findings': rows}, SHA, inventory, chunks)
+                rendered = r.render(packet, SHA, inventory, chunks)[1]
+                with patch.object(r, 'validate_findings', return_value=rows):
+                    forced = r.render(packet, SHA, inventory, chunks)[1]
+                self.assertEqual(rendered, forced)
+                self.assertIn(f'No action indicated for 0 of {len(offers)}', forced)
+                self.assertIn('No trial recommended', forced)
+                self.assertIn('Repair MQTT discovery reconnect', forced)
+                if citation:
+                    self.assertIn(rule, json.dumps(mqtt))
+                    self.assertIn(rule, forced)
+                    self.assertIn(f'release body {citation}', forced)
+                if ambiguous:
+                    self.assertIn('Scope not established', forced)
+
+    def test_audited_incidental_patch_sibling_counts_without_dismissing_a_condition(self):
+        notes = ('- Repair MQTT discovery reconnect ([#123458])\n'
+                 '  - Only administrators may use the repaired path.\n'
+                 '- Fix a frontend preview; its sample screenshot shows ESPHome ([#123459])')
+        inventory = r.Inventory(['mqtt', 'esphome'], {})
+        audit = {(PATCH, r.digest(notes)): {('esphome', (3, 3), (3, 3))}}
+        for drift in ('', '\n\n## Other notes\nA changed document.'):
+            with self.subTest(drift=bool(drift)), patch.dict(r.REVIEWED_PATCH_DISMISSALS, audit):
+                def api(path):
+                    data = public_api(path)
+                    return {**data, 'body': notes + drift} if path.endswith('/tags/' + PATCH) else data
+
+                def provider(payload):
+                    mqtt, esphome = prompt(payload)
+                    self.assertEqual(mqtt['allowed'], ['unknown'])
+                    self.assertEqual('none' in esphome['allowed'], not drift)
+                    return reply([dismiss_if_allowed(o) for o in (mqtt, esphome)])
+
+                packet, chunks = r.analyse(api, source, provider, SHA, PATCH, inventory)
+                report = r.render(packet, SHA, inventory, chunks)[1]
+                self.assertIn('Only administrators may use the repaired path', report)
+                self.assertEqual('sample screenshot' in report, bool(drift))
+                self.assertIn(f'No action indicated for {0 if drift else 1} of 2', report)
+
     def test_structured_advice_does_not_execute_a_model_selected_action(self):
         mqtt = '- Repair MQTT discovery reconnect ([#123458])'
         action = '- Repair `mqtt.publish` retained payload validation ([#123455])'
@@ -501,7 +584,7 @@ script sample:
         self.assertEqual([item[-2] for item in r.candidate_evidence(cfg, [('notes', 1, 4, text)])],
                          ['recorder', 'supervisor'])
 
-    def test_none_keeps_explicit_breaking_action_from_exact_patch(self):
+    def test_exact_patch_keeps_explicit_breaking_action_as_a_manual_check(self):
         def api(path):
             data = public_api(path)
             if path.endswith('/' + PATCH):
@@ -1448,11 +1531,15 @@ class IssuePublishing(unittest.TestCase):
         self.assertEqual(r.publish(api, packet, SHA, CONF, raw=source), 81)
         self.assertEqual(len(api.writes), 1)
         api.rows[81]['body'] += '\n\nUser notes after the generated block.'
-        changed = {**packet, 'findings': [[1, 'none', 0, 0]]}
+        # A repeat can add newly available CI evidence without inventing a
+        # model dismissal for the exact same MQTT change.
+        changed = {**packet, 'ci': [24, 25, '2026-12-04T15:00:00Z']}
         self.assertEqual(r.publish(api, changed, SHA, CONF, raw=source), 81)
         self.assertEqual(len(api.writes), 2)
         self.assertTrue(api.rows[81]['body'].endswith('User notes after the generated block.'))
-        self.assertNotIn('Repair MQTT', api.rows[81]['body'])
+        self.assertIn('Stable CI config check', api.rows[81]['body'])
+        self.assertEqual(api.rows[81]['body'].count('Repair MQTT'), 1)
+        self.assertEqual(api.rows[81]['state'], 'closed')
 
     def test_different_patch_creates_only_once_and_does_not_trust_spoof(self):
         api = IssueAPI(issue(80, MONTH), issue(81, '2026.12.10'), issue(82, author=17))
