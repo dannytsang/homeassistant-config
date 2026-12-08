@@ -77,9 +77,13 @@ def prompt(payload):
 
 def selected_reply(payload, rows):
     """Encode fixture labels using the same offer a provider sees."""
-    allowed = {item['ref']: item['allowed'] for item in prompt(payload)}
-    return reply([[ref, allowed[ref].index(label) + 1, first, last]
-                  for ref, label, first, last in rows])
+    items = {item['ref']: item for item in prompt(payload)}
+    result = []
+    for ref, label, *_ in rows:
+        item = items[ref]
+        index = item['allowed'].index(label)
+        result.append([ref, index + 1, item['excerpt_refs'][index]])
+    return reply(result)
 
 
 def gemini_sample(payload):
@@ -331,10 +335,8 @@ class UpgradeBrief(unittest.TestCase):
                     )
                     for mismatch in mismatches:
                         with patch.object(r, 'REVIEWED_ACTIONS', mismatch), \
-                             patch.object(r, 'validate_findings', return_value=[[1, 'after', 1, 1]]):
-                            defended = r.render(packet, SHA, config, chunks)[1]
-                        self.assertIn('No trial recommended', defended)
-                        self.assertNotIn('test that same path', defended)
+                             self.assertRaisesRegex(r.Closed, 'offer changed'):
+                            r.render(packet, SHA, config, chunks)
 
     def manual_patch(self, notes, inventory=None):
         def api(path):
@@ -588,10 +590,128 @@ class UpgradeBrief(unittest.TestCase):
         self.assertIn('Applicability unresolved', body)
         self.assertNotIn('invalid.example', r.public_excerpt(['MQTT fix (@user) [link](https://invalid.example)']))
 
+    def test_http_selects_one_line_excerpt_without_counting(self):
+        entry = '- Repair MQTT discovery reconnect ([#123458])'
+        log = LOG.replace('### Frontend', f'{entry}\n### Frontend')
+
+        def respond(request, *, timeout):
+            payload = json.loads(request.data)
+            rows = []
+            for item in prompt(payload):
+                choice = 'after' if item['symbol'] == 'mqtt' else 'unknown'
+                index = item['allowed'].index(choice)
+                self.assertIn('excerpt_refs', item)
+                rows.append([item['ref'], index + 1, item['excerpt_refs'][index]])
+            return fixed_http(json.dumps(reply(rows)).encode())
+
+        with patch.object(r.OPENER, 'open', side_effect=respond) as opener:
+            packet, chunks = analyse(provider=r.gemini('fixture-key'),
+                                     raw=lambda path: NOTES if '/_posts/' in path else log)
+        opener.assert_called_once()
+        _, body = r.render(packet, SHA, CONF, chunks)
+        line = log.splitlines().index(entry) + 1
+        self.assertIn(f'#L{line}-L{line}', body)
+        self.assertIn('“Repair MQTT discovery reconnect”', body)
+
+    def test_http_rejects_excerpt_replay_and_wrong_finding_or_disposition(self):
+        def run(generate, log=LOG):
+            with patch.object(r.OPENER, 'open', side_effect=generate) as opener:
+                try:
+                    return analyse(provider=r.gemini('fixture-key'),
+                                   raw=lambda path: NOTES if '/_posts/' in path else log)
+                finally:
+                    opener.assert_called_once()
+
+        captured = []
+
+        def respond(request, **kwargs):
+            offer = prompt(json.loads(request.data))
+            captured[:] = [[item['ref'], 1, item['excerpt_refs'][0]] for item in offer]
+            return fixed_http(json.dumps(reply(captured)).encode())
+
+        run(respond)
+        first, second, *_ = captured
+        bad_rows = (
+            ([first[0], first[1], second[2]], 'excerpt reference'),
+            ([second[0], 2, second[2]], 'excerpt reference'),
+            ([second[0], 1, str(second[2])], 'excerpt reference'),
+            ([second[0], 1, False], 'excerpt reference'),
+            ([second[0], 1, 1, 2], 'row shape'),
+        )
+        for row, error in bad_rows:
+            rows = [row if original[0] == row[0] else original for original in captured]
+            with self.subTest(row=row), self.assertRaisesRegex(r.Closed, error):
+                run(lambda *_args, **_kwargs: fixed_http(json.dumps(reply(rows)).encode()))
+
+        # Same candidate count/options and coordinates, different public wording.
+        with self.assertRaisesRegex(r.Closed, 'excerpt reference'):
+            run(lambda *_args, **_kwargs: fixed_http(json.dumps(reply(captured)).encode()),
+                LOG.replace('Repair OpenID Connect callback', 'Repair OpenID Connect redirect'))
+
+    def test_http_keeps_manual_citation_without_suppressing_supported_advice(self):
+        claim = 'ESPHome devices can now receive radio-frequency signals.'
+        unsafe = '- Repair MQTT discovery reconnect. ' + ('Details and qualifiers. ' * 45) + '([#123458])'
+        notes = NOTES.replace('## Backward-incompatible changes',
+                              f'## Receiver support\n{claim}\n\n## Backward-incompatible changes')
+        log = LOG.replace('### Frontend', f'{unsafe}\n### Frontend')
+        config = r.Inventory(['esphome', 'mqtt'], CONF.facts)
+
+        def respond(request, **kwargs):
+            payload = json.loads(request.data)
+            manual, = [item for item in prompt(payload) if item['symbol'] == 'mqtt']
+            self.assertEqual((manual['allowed'], manual['lines']), (['unknown'], []))
+            self.assertNotIn('Details and qualifiers', request.data.decode())
+            selections = [[item['ref'], 'optional' if item['symbol'] == 'esphome' else 'unknown']
+                          for item in prompt(payload)]
+            return fixed_http(json.dumps(selected_reply(payload, selections)).encode())
+
+        with reviewed_passages(notes, ('esphome', claim)), patch.object(r.OPENER, 'open', side_effect=respond) as opener:
+            packet, chunks = r.analyse(public_api, lambda path: notes if '/_posts/' in path else log,
+                                       r.gemini('fixture-key'), SHA, MONTH, config)
+            _, body = r.render(packet, SHA, config, chunks)
+        opener.assert_called_once()
+        line = log.splitlines().index(unsafe) + 1
+        item = next(row for row in body.splitlines() if row.startswith('- **`mqtt`**'))
+        self.assertIn(f'#L{line}-L{line}', item)
+        self.assertIn('no safe short excerpt', item)
+        self.assertNotIn('Repair MQTT discovery reconnect', body)
+        self.assertIn('try receiving a known signal', body)
+
+    def test_http_replays_monthly_and_exact_patch_to_matching_issues(self):
+        patch_body = '- Breaking: `mqtt.publish` no longer accepts empty retained payloads ([#123458])'
+        for tag in (MONTH, PATCH):
+            with self.subTest(tag=tag):
+                api = IssueAPI(issue(83 if tag == MONTH else 84, tag), issue(90, '2026.12.2'))
+
+                def source_api(path, **kwargs):
+                    data = api(path, **kwargs)
+                    return dict(data, body=patch_body) if path.endswith('/tags/' + PATCH) else data
+
+                def respond(request, **kwargs):
+                    self.assertNotIn('owntracks.yaml', request.data.decode())
+                    return fixed_http(json.dumps(gemini_sample(json.loads(request.data))).encode())
+
+                with patch.object(r.OPENER, 'open', side_effect=respond) as opener:
+                    packet, _ = r.analyse(source_api, source, r.gemini('fixture-key'), SHA, tag, CONF)
+                    self.assertFalse(api.writes)
+                    number = r.publish(source_api, packet, SHA, CONF, raw=source)
+                opener.assert_called_once()
+                self.assertEqual(api.writes[0][:2], (f'{ISSUES}/{83 if tag == MONTH else 84}', 'PATCH'))
+                self.assertEqual(len(api.writes), 1)
+                self.assertEqual(api.rows[number]['state'], 'closed')
+                body = api.rows[number]['body']
+                self.assertIn(f'/releases/tag/{tag})', body)
+                self.assertIn('existing calls with a nonempty payload' if tag == MONTH else
+                              'inspect `retain` and `payload` at these call sites', body.lower())
+
     def test_gemini_selects_from_each_refs_exact_ordered_offer(self):
         _, _, chunks = r.evidence(public_api, source, public_api(r.CORE + '/latest'))
-        wire_rows = [[3, 1, 1, 1], [2, 2, 1, 2], [1, 1, 1, 1]]
-        with patch.object(r.OPENER, 'open', return_value=fixed_http(json.dumps(reply(wire_rows)).encode())) as opener:
+        def respond(request, **kwargs):
+            payload = json.loads(request.data)
+            rows = [[3, 'custom'], [2, 'before'], [1, 'unknown']]
+            return fixed_http(json.dumps(selected_reply(payload, rows)).encode())
+
+        with patch.object(r.OPENER, 'open', side_effect=respond) as opener:
             result = r.model_findings(r.gemini('fixture-key'), CONF, chunks, MONTH)
         opener.assert_called_once()
         payload = json.loads(opener.call_args.args[0].data)
@@ -602,11 +722,10 @@ class UpgradeBrief(unittest.TestCase):
 
     def test_gemini_rejects_invalid_option_indices_for_the_named_ref(self):
         _, _, chunks = r.evidence(public_api, source, public_api(r.CORE + '/latest'))
-        other_rows = [[3, 1, 1, 1], [2, 2, 1, 2]]
         # Index 2 is valid for ref 2 in the same reply, but ref 1 has just one option.
         for invalid in (2, True, False, 0, -1, '1', 'unknown', 1.0, None, [], {}):
             with self.subTest(index=invalid):
-                generate = Mock(return_value=reply([*other_rows, [1, invalid, 1, 1]]))
+                generate = Mock(return_value=reply([[1, invalid, 1]]))
                 with self.assertRaisesRegex(r.Closed, 'disposition option index is not allowed'):
                     r.model_findings(generate, CONF, chunks, MONTH)
                 generate.assert_called_once()
@@ -614,8 +733,11 @@ class UpgradeBrief(unittest.TestCase):
     def test_typed_schema_uses_one_call_and_never_sends_paths_or_values(self):
         chunks = [('changes', n, n, f'- Unrelated entry ([#{100000+n}])') for n in range(1, 500)]
         chunks.append(('changes', 500, 500, '- Fix MQTT retained messages ([#100500])'))
-        provider = reply([[1, 1, 1, 1]])
-        with patch.object(r.OPENER, 'open', return_value=fixed_http(json.dumps(provider).encode())) as opener:
+        def respond(request, **kwargs):
+            provider = selected_reply(json.loads(request.data), [[1, 'after']])
+            return fixed_http(json.dumps(provider).encode())
+
+        with patch.object(r.OPENER, 'open', side_effect=respond) as opener:
             rows = r.model_findings(r.gemini('fixture-key'), CONF, chunks)
         opener.assert_called_once()
         request = opener.call_args.args[0]
@@ -626,8 +748,8 @@ class UpgradeBrief(unittest.TestCase):
         self.assertFalse(schema['additionalProperties'])
         findings = schema['properties']['findings']
         self.assertNotIn('maxItems', findings)
-        self.assertEqual(findings['items'], {'type': 'array', 'minItems': 4, 'maxItems': 4,
-                                            'prefixItems': [{'type': 'integer'}] * 4})
+        self.assertEqual(findings['items'], {'type': 'array', 'minItems': 3, 'maxItems': 3,
+                                            'prefixItems': [{'type': 'integer'}] * 3})
         self.assertEqual(payload['generationConfig']['maxOutputTokens'], 8192)
         self.assertEqual([item['symbol'] for item in prompt(payload)], ['mqtt'])
         self.assertEqual(rows, [[1, 'after', 1, 1]])
@@ -810,7 +932,7 @@ script sample:
                         r.render({**packet, 'findings': [forced]}, SHA, config, chunks)
                     with patch.object(r, 'validate_findings', return_value=[forced]):
                         self.assertEqual(r.render(packet, SHA, config, chunks)[1], report)
-                with self.assertRaisesRegex(r.Closed, 'reference is out of range'):
+                with self.assertRaisesRegex(r.Closed, 'offer changed'):
                     r.render(packet, SHA, r.Inventory(['mqtt']), chunks)
                 mutated = [('patch-document', 1, 2, text.rstrip() + '\nA separate qualification applies.')]
                 with self.assertRaisesRegex(r.Closed, 'Release evidence changed'):
@@ -825,14 +947,15 @@ script sample:
             self.assertEqual([candidate[-2] for candidate in candidates], ['mqtt'])
             lines = candidates[0][4]
             mqtt_line = next(n for n, line in enumerate(lines, 1) if 'MQTT discovery' in line)
-            self.assertEqual(r.validate_findings([[1, 'unknown', 1, len(lines)]], candidates),
+            choices = r.review_offer(CONF, chunks, None).choices
+            self.assertEqual(r.validate_findings([[1, 'unknown', 1, len(lines)]], choices),
                              [[1, 'unknown', 1, len(lines)]])
             with self.assertRaisesRegex(r.Closed, 'disposition is not allowed'):
-                r.validate_findings([[1, 'after', mqtt_line, mqtt_line]], candidates)
+                r.validate_findings([[1, 'after', mqtt_line, mqtt_line]], choices)
             for number, line in enumerate(lines, 1):
                 if 'weather tile' in line:
-                    with self.assertRaisesRegex(r.Closed, 'claim span'):
-                        r.validate_findings([[1, 'unknown', number, number]], candidates)
+                    with self.assertRaisesRegex(r.Closed, 'locally offered span'):
+                        r.validate_findings([[1, 'unknown', number, number]], choices)
 
     def test_issue_body_limit_does_not_truncate(self):
         packet, chunks = analyse()
@@ -902,10 +1025,10 @@ script sample:
     def test_narrative_excerpt_must_contain_the_change_not_just_the_example(self):
         text = ('The Energy dashboard adds a comparison view.\n'
                 'For example: “What does my Energy dashboard show?”')
-        candidates = r.candidate_evidence(r.Inventory([]), [('notes', 1, 2, text)])
-        self.assertEqual(r.validate_findings([[1, 'unknown', 1, 2]], candidates), [[1, 'unknown', 1, 2]])
-        with self.assertRaisesRegex(r.Closed, 'claim span'):
-            r.validate_findings([[1, 'unknown', 2, 2]], candidates)
+        choices = r.review_offer(r.Inventory([]), [('notes', 1, 2, text)], None).choices
+        self.assertEqual(r.validate_findings([[1, 'unknown', 1, 2]], choices), [[1, 'unknown', 1, 2]])
+        with self.assertRaisesRegex(r.Closed, 'locally offered span'):
+            r.validate_findings([[1, 'unknown', 2, 2]], choices)
 
     def test_narrative_quotes_questions_and_fenced_examples_are_not_changes(self):
         text = ('The Energy dashboard can now compare months?\n\n'
@@ -921,9 +1044,10 @@ script sample:
                 '  so a handheld remote or 433 MHz sensor can reach Home Assistant.')
         candidates = r.candidate_evidence(r.Inventory(['esphome']), [('notes', 386, 387, text)])
         self.assertEqual([(c[1:3], c[-2]) for c in candidates], [((386, 387), 'esphome')])
-        self.assertEqual(r.validate_findings([[1, 'unknown', 1, 2]], candidates), [[1, 'unknown', 1, 2]])
-        with self.assertRaisesRegex(r.Closed, 'claim span'):
-            r.validate_findings([[1, 'unknown', 1, 1]], candidates)
+        choices = r.review_offer(r.Inventory(['esphome']), [('notes', 386, 387, text)], None).choices
+        self.assertEqual(r.validate_findings([[1, 'unknown', 1, 2]], choices), [[1, 'unknown', 1, 2]])
+        with self.assertRaisesRegex(r.Closed, 'locally offered span'):
+            r.validate_findings([[1, 'unknown', 1, 1]], choices)
 
     def test_narrative_example_blocks_and_inline_code_never_become_claims(self):
         text = ('Example transcript:\n\n'
@@ -942,24 +1066,16 @@ script sample:
                 '> The Energy dashboard now disables all meters.\n')
         notes = NOTES.replace('## Backward-incompatible changes', '## Usage view\n' + note + '\n## Backward-incompatible changes')
 
-        def rows(payload, start):
+        def provider(payload):
             evidence = prompt(payload)
-            result = [dismiss_if_allowed(item) for item in evidence]
             item, = [item for item in evidence if item.get('section_heading') == '## Usage view']
             self.assertEqual(item['allowed'], ['unknown'])
-            result[item['ref'] - 1] = [item['ref'], 'unknown', start, 2]
-            return selected_reply(payload, result)
-
-        raw = lambda path: notes if '/_posts/' in path else LOG
-        with self.assertRaisesRegex(r.Closed, 'excerpt'):
-            analyse(raw=raw, provider=lambda payload: rows(payload, 2))
-        def provider(payload):
-            offered = str(prompt(payload))
+            self.assertEqual(item['lines'], [])
             for text in ('disables all meters', 'Discord integration'):
-                self.assertNotIn(text, offered)
-            return rows(payload, 1)
+                self.assertNotIn(text, str(evidence))
+            return selected_reply(payload, [dismiss_if_allowed(item) for item in evidence])
 
-        packet, chunks = analyse(raw=raw, provider=provider)
+        packet, chunks = analyse(raw=lambda path: notes if '/_posts/' in path else LOG, provider=provider)
         report = r.render(packet, SHA, CONF, chunks)[1]
         first = notes.splitlines().index(note.splitlines()[0]) + 1
         self.assertIn(f'#L{first}-L{first + 1}', report)
@@ -980,18 +1096,16 @@ script sample:
                               + '\n'.join(note.splitlines()[3:]) + '\n\n## Backward-incompatible changes')
         raw = lambda path: notes if '/_posts/' in path else LOG
 
-        def provider(payload, shorten=False):
+        def provider(payload):
             evidence = prompt(payload)
             rows = [dismiss_if_allowed(item) for item in evidence]
             item, = [item for item in evidence if note.splitlines()[0] == item['lines'][0]]
             self.assertEqual(item['lines'], note.splitlines()[:3])
-            rows[item['ref'] - 1] = [item['ref'], 'optional', 1, 1 if shorten else len(item['lines'])]
+            rows[item['ref'] - 1] = [item['ref'], 'optional']
             return selected_reply(payload, rows)
 
         with reviewed_passages(notes, ('energy', '\n'.join(note.splitlines()[:3]))):
             packet, chunks = analyse(raw=raw, provider=provider)
-            with self.assertRaisesRegex(r.Closed, 'claim span'):
-                analyse(raw=raw, provider=lambda payload: provider(payload, shorten=True))
             report = r.render(packet, SHA, CONF, chunks)[1]
         for qualifier in note.splitlines()[1:3]:
             self.assertIn(qualifier, report)
@@ -1227,7 +1341,7 @@ script sample:
                     rf_ref = offers['esphome']['ref']
                     edited = lambda finding: [row if row[0] != rf_ref else finding for row in packet['findings']]
                     for finding, error in (([rf_ref, 'optional', 1, last - first + 1], 'not allowed'),
-                                           ([rf_ref, 'unknown', 1, 1], 'complete narrative claim span')):
+                                           ([rf_ref, 'unknown', 1, 1], 'locally offered span')):
                         with self.assertRaisesRegex(r.Closed, error):
                             r.render(dict(packet, findings=edited(finding)), SHA, config, chunks)
                     self.assertEqual(report.count(f'#L{first}-L{last})'), 2)
@@ -1488,8 +1602,7 @@ script sample:
                 for item in prompt(payload):
                     if item.get('section_heading') == '## Usage view':
                         if long:
-                            self.assertEqual(item['lines'][0], 'Source retained for manual review.')
-                            self.assertNotIn(end, item['lines'])
+                            self.assertEqual(item['lines'], [])
                         else:
                             self.assertEqual(item['lines'], [claim, middle, end])
                         rows.append([item['ref'], 'unknown', 1, len(item['lines'])])
@@ -1533,8 +1646,8 @@ script sample:
         def provider(payload):
             result = []
             for item in prompt(payload):
-                if item['lines'][0] == claim:
-                    self.assertEqual([claim, condition], item['lines'])
+                if item.get('section_heading') == '## Receiver support':
+                    self.assertEqual([], item['lines'])
                     self.assertEqual(['unknown'], item['allowed'])
                     result.append([item['ref'], 'unknown', 1, len(item['lines'])])
                 else:
@@ -1602,13 +1715,13 @@ script sample:
 
     def test_feature_excerpt_cannot_cite_only_heading_or_another_feature(self):
         chunks = [('notes', 1, 3, '## Energy dashboard\nMQTT discovery now reconnects.\nThe Energy dashboard adds a comparison view.')]
-        generate = Mock(return_value=reply([[1, 1, 1, 2]]))
+        generate = Mock(side_effect=lambda payload: selected_reply(payload, [[1, 'unknown']]))
         self.assertEqual(r.model_findings(generate, r.Inventory([]), chunks), [[1, 'unknown', 1, 2]])
         self.assertEqual(prompt(generate.call_args.args[0])[0]['allowed'], ['unknown'])
         self.assertEqual(r.candidate_evidence(r.Inventory([]), chunks)[0][1:3], (2, 3))
         for ref in (1, 2, 3):
             with self.assertRaisesRegex(r.Closed, 'excerpt'):
-                r.model_findings(Mock(return_value=reply([[1, 1, ref, ref]])), r.Inventory([]), chunks)
+                r.model_findings(Mock(return_value=reply([[1, 1, ref]])), r.Inventory([]), chunks)
 
 
 class ChangeUnitLedger(unittest.TestCase):
@@ -1672,31 +1785,26 @@ class ChangeUnitLedger(unittest.TestCase):
 
     def test_model_cannot_cite_credit_as_evidence(self):
         def select_credit(payload):
-            rows = []
-            for item in prompt(payload):
-                if item['symbol'] == 'supervisor':
-                    lines = item['lines']
-                    credit = lines.index(self.CREDIT) + 1 if self.CREDIT in lines else len(lines) + 1
-                    rows.append([item['ref'], 'before', credit, credit])
-                else:
-                    rows.append(dismiss_if_allowed(item))
-            return selected_reply(payload, rows)
+            item = next(item for item in prompt(payload) if item['symbol'] == 'supervisor')
+            self.assertNotIn(self.CREDIT, item['lines'])
+            credit = len(item['lines']) + 1
+            return reply([[item['ref'], item['allowed'].index('before') + 1, credit, credit]])
 
-        with self.assertRaisesRegex(r.Closed, 'excerpt'):
+        with self.assertRaisesRegex(r.Closed, 'row shape'):
             self.run_panel(select_credit)
 
-    def test_model_short_selection_cannot_decontextualize_change(self):
-        def select_change_only(payload):
+    def test_model_selection_preserves_complete_change_context(self):
+        def select_change(payload):
             rows = []
             for item in prompt(payload):
                 if item['symbol'] == 'supervisor':
-                    change = item['lines'].index(self.ADMIN) + 1
-                    rows.append([item['ref'], 'before', change, change])
+                    self.assertIn(self.ADMIN, item['lines'])
+                    rows.append([item['ref'], 'before'])
                 else:
                     rows.append(dismiss_if_allowed(item))
             return selected_reply(payload, rows)
 
-        body = self.run_panel(select_change_only)
+        body = self.run_panel(select_change)
         before = body.split('### Check before upgrading', 1)[1].split('\n### ', 1)[0]
         self.assertIn('requires an administrator user', before)
         self.assertIn('non-administrator user', before)
