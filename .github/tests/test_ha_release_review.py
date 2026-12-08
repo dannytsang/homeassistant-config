@@ -75,11 +75,18 @@ def prompt(payload):
     return json.loads(payload['contents'][0]['parts'][0]['text'])['evidence']
 
 
+def selected_reply(payload, rows):
+    """Encode fixture labels using the same offer a provider sees."""
+    allowed = {item['ref']: item['allowed'] for item in prompt(payload)}
+    return reply([[ref, allowed[ref].index(label) + 1, first, last]
+                  for ref, label, first, last in rows])
+
+
 def gemini_sample(payload):
     statuses = {'energy': 'optional', 'mqtt.publish': 'before', 'openid': 'custom', 'mqtt': 'after'}
-    return reply([[row['ref'], choice if (choice := statuses.get(row['symbol'])) in row['allowed']
-                   else 'unknown', 1, len(row['lines'])]
-                  for row in prompt(payload)])
+    rows = [[row['ref'], choice if (choice := statuses.get(row['symbol'])) in row['allowed']
+             else 'unknown', 1, len(row['lines'])] for row in prompt(payload)]
+    return selected_reply(payload, rows)
 
 
 def dismiss_if_allowed(offer):
@@ -223,7 +230,7 @@ class UpgradeBrief(unittest.TestCase):
                     row = public_api(path)
                     return {**row, 'body': repairs + f'- {rule}{pr}\n'} if path.endswith('/' + PATCH) else row
 
-                provider = Mock(side_effect=lambda payload: reply([
+                provider = Mock(side_effect=lambda payload: selected_reply(payload, [
                     [row['ref'], 'unknown', 1, 1] for row in prompt(payload)
                 ]))
                 with patch.object(r, 'candidate_matches', side_effect=AssertionError('monthly parser consulted')):
@@ -286,8 +293,9 @@ class UpgradeBrief(unittest.TestCase):
 
                 def provider(payload):
                     offers.extend(prompt(payload))
-                    return reply([[o['ref'], 'after' if 'after' in o['allowed'] else 'unknown',
-                                   1, len(o['lines'])] for o in offers])
+                    rows = [[o['ref'], 'after' if 'after' in o['allowed'] else 'unknown',
+                             1, len(o['lines'])] for o in offers]
+                    return selected_reply(payload, rows)
 
                 generate = Mock(side_effect=provider)
                 packet, chunks = r.analyse(api, source, generate, SHA, PATCH, config)
@@ -487,7 +495,7 @@ class UpgradeBrief(unittest.TestCase):
         config = r.Inventory(['mqtt', 'openid'], CONF.facts, ['openid'])
 
         def provider(payload):
-            return reply([dismiss_if_allowed(o) for o in prompt(payload)])
+            return selected_reply(payload, [dismiss_if_allowed(o) for o in prompt(payload)])
 
         packet, chunks = r.analyse(public_api, lambda p: NOTES if '/_posts/' in p else log,
                                    provider, SHA, MONTH, config)
@@ -521,10 +529,10 @@ class UpgradeBrief(unittest.TestCase):
     def test_complete_accounting_above_old_cap_and_preflight_limit(self):
         chunks = [('changes', n, n, f'- MQTT discovery fix ({n}) ([#{100000+n}])') for n in range(1, 32)]
         rows = [[n, 'none', 0, 0] for n in range(1, 32)]
-        lost = Mock(return_value=reply(rows[:24]))
+        lost = Mock(side_effect=lambda payload: selected_reply(payload, rows[:24]))
         with self.assertRaisesRegex(r.Closed, 'coverage'):
             r.model_findings(lost, CONF, chunks)
-        self.assertEqual(r.model_findings(Mock(return_value=reply(rows)), CONF, chunks), rows)
+        self.assertEqual(r.model_findings(lambda payload: selected_reply(payload, rows), CONF, chunks), rows)
         too_large = Mock()
         with self.assertRaisesRegex(r.Closed, 'Candidate limit'):
             r.model_findings(too_large, CONF, chunks * (r.MAX_CANDIDATES // len(chunks) + 1))
@@ -542,7 +550,7 @@ class UpgradeBrief(unittest.TestCase):
         rows = [[n, 'none', 0, 0] for n in range(1, 301)]
         for returned, error in ((rows, None), (rows[:-1], 'incomplete candidate coverage'),
                                 (rows + [rows[-1]], 'candidate limit exceeded')):
-            provider = Mock(return_value=reply(returned))
+            provider = Mock(side_effect=lambda payload: selected_reply(payload, returned))
             with self.subTest(row_count=len(returned)):
                 if error is None:
                     self.assertEqual(r.model_findings(provider, CONF, chunks[:300]), rows)
@@ -557,9 +565,9 @@ class UpgradeBrief(unittest.TestCase):
 
     def test_invented_ids_prose_cross_scope_and_wrong_types_are_rejected(self):
         chunks = [('changes', 1, 2, '- MQTT discovery update ([#12345])\n- Unrelated update ([#12346])')]
-        cases = [[[2, 'after', 1, 1]], [[True, 'after', 1, 1]], [[1, 'after', 2, 2]],
-                 [[1, 'before', 1, 1]], [[1, 'after', 1, 1], [1, 'none', 0, 0]],
-                 [[1, 'after', 1, 1, '@all https://invalid.example']], [[1, 'none', False, 0]]]
+        cases = [[[2, 1, 1, 1]], [[True, 1, 1, 1]], [[1, 1, 2, 2]],
+                 [[1, 'before', 1, 1]], [[1, 1, 1, 1], [1, 2, 0, 0]],
+                 [[1, 1, 1, 1, '@all https://invalid.example']], [[1, 2, False, 0]]]
         for rows in cases:
             with self.subTest(rows=rows), self.assertRaises(r.Closed) as exc:
                 r.model_findings(Mock(return_value=reply(rows)), CONF, chunks)
@@ -580,10 +588,33 @@ class UpgradeBrief(unittest.TestCase):
         self.assertIn('Applicability unresolved', body)
         self.assertNotIn('invalid.example', r.public_excerpt(['MQTT fix (@user) [link](https://invalid.example)']))
 
+    def test_gemini_selects_from_each_refs_exact_ordered_offer(self):
+        _, _, chunks = r.evidence(public_api, source, public_api(r.CORE + '/latest'))
+        wire_rows = [[3, 1, 1, 1], [2, 2, 1, 2], [1, 1, 1, 1]]
+        with patch.object(r.OPENER, 'open', return_value=fixed_http(json.dumps(reply(wire_rows)).encode())) as opener:
+            result = r.model_findings(r.gemini('fixture-key'), CONF, chunks, MONTH)
+        opener.assert_called_once()
+        payload = json.loads(opener.call_args.args[0].data)
+        self.assertEqual([item['allowed'] for item in prompt(payload)], [
+            ['unknown'], ['after', 'before', 'none', 'unknown'], ['custom', 'none', 'unknown'],
+        ])
+        self.assertEqual(result, [[1, 'unknown', 1, 1], [2, 'before', 1, 2], [3, 'custom', 1, 1]])
+
+    def test_gemini_rejects_invalid_option_indices_for_the_named_ref(self):
+        _, _, chunks = r.evidence(public_api, source, public_api(r.CORE + '/latest'))
+        other_rows = [[3, 1, 1, 1], [2, 2, 1, 2]]
+        # Index 2 is valid for ref 2 in the same reply, but ref 1 has just one option.
+        for invalid in (2, True, False, 0, -1, '1', 'unknown', 1.0, None, [], {}):
+            with self.subTest(index=invalid):
+                generate = Mock(return_value=reply([*other_rows, [1, invalid, 1, 1]]))
+                with self.assertRaisesRegex(r.Closed, 'disposition option index is not allowed'):
+                    r.model_findings(generate, CONF, chunks, MONTH)
+                generate.assert_called_once()
+
     def test_typed_schema_uses_one_call_and_never_sends_paths_or_values(self):
         chunks = [('changes', n, n, f'- Unrelated entry ([#{100000+n}])') for n in range(1, 500)]
         chunks.append(('changes', 500, 500, '- Fix MQTT retained messages ([#100500])'))
-        provider = reply([[1, 'after', 1, 1]])
+        provider = reply([[1, 1, 1, 1]])
         with patch.object(r.OPENER, 'open', return_value=fixed_http(json.dumps(provider).encode())) as opener:
             rows = r.model_findings(r.gemini('fixture-key'), CONF, chunks)
         opener.assert_called_once()
@@ -595,7 +626,8 @@ class UpgradeBrief(unittest.TestCase):
         self.assertFalse(schema['additionalProperties'])
         findings = schema['properties']['findings']
         self.assertNotIn('maxItems', findings)
-        self.assertEqual(findings['items']['maxItems'], 4)
+        self.assertEqual(findings['items'], {'type': 'array', 'minItems': 4, 'maxItems': 4,
+                                            'prefixItems': [{'type': 'integer'}] * 4})
         self.assertEqual(payload['generationConfig']['maxOutputTokens'], 8192)
         self.assertEqual([item['symbol'] for item in prompt(payload)], ['mqtt'])
         self.assertEqual(rows, [[1, 'after', 1, 1]])
@@ -650,7 +682,7 @@ script sample:
 
     def test_none_keeps_known_breaking_action_as_linked_conditional_check(self):
         def all_none(payload):
-            return reply([dismiss_if_allowed(row) for row in prompt(payload)])
+            return selected_reply(payload, [dismiss_if_allowed(row) for row in prompt(payload)])
         packet, chunks = analyse(provider=all_none)
         body = r.render(packet, SHA, CONF, chunks)[1]
         for expected in ('Check before upgrading', 'retained messages with an empty payload', 'nonempty payload',
@@ -666,8 +698,9 @@ script sample:
         cfg = r.Inventory(['frontend'], {'frontend': [('configuration.yaml', 6)]})
 
         def provider(payload):
-            return reply([[item['ref'], 'before', 1, 1] if item['symbol'] == 'frontend' and 'Bitcoin' in item['context']
-                          else dismiss_if_allowed(item) for item in prompt(payload)])
+            rows = [[item['ref'], 'before', 1, 1] if item['symbol'] == 'frontend' and 'Bitcoin' in item['context']
+                    else dismiss_if_allowed(item) for item in prompt(payload)]
+            return selected_reply(payload, rows)
 
         packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
                                    provider, SHA, MONTH, cfg)
@@ -687,7 +720,7 @@ script sample:
         cfg = r.Inventory(['esphome'], {'esphome': [('packages/integrations/esphome.yaml', 1)]})
 
         def provider(payload):
-            return reply([dismiss_if_allowed(item) for item in prompt(payload)])
+            return selected_reply(payload, [dismiss_if_allowed(item) for item in prompt(payload)])
 
         packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
                                    provider, SHA, MONTH, cfg)
@@ -705,7 +738,7 @@ script sample:
         candidates = r.candidate_evidence(cfg, chunks)
         self.assertEqual([item[-2] for item in candidates], ['esphome', 'recorder'])
         rows = [[1, 'before', 1, 1], [2, 'unknown', 1, 1]]
-        self.assertEqual(r.model_findings(lambda _: reply(rows), cfg, chunks), rows)
+        self.assertEqual(r.model_findings(lambda payload: selected_reply(payload, rows), cfg, chunks), rows)
 
     def test_panel_subjects_support_oxford_comma_and_official_display_name(self):
         text = ('## Backward-incompatible changes\n'
@@ -746,7 +779,7 @@ script sample:
                 def provider(payload):
                     offer = json.loads(payload['contents'][0]['parts'][0]['text'])
                     seen.append(offer)
-                    return reply([dismiss_if_allowed(row) for row in offer['evidence']])
+                    return selected_reply(payload, [dismiss_if_allowed(row) for row in offer['evidence']])
 
                 packet, chunks = r.analyse(api, source, provider, SHA, PATCH, config)
                 offer, = seen
@@ -822,7 +855,7 @@ script sample:
                     rows.append([item['ref'], 'custom', 1, 1])
                 else:
                     rows.append(dismiss_if_allowed(item))
-            return reply(rows)
+            return selected_reply(payload, rows)
         packet, chunks = analyse(raw=lambda p: notes if '/_posts/' in p else LOG, provider=provider)
         body = r.render(packet, SHA, CONF, chunks)[1]
         self.assertIn('do not assume a version downgrade alone will reverse the change', body)
@@ -915,7 +948,7 @@ script sample:
             item, = [item for item in evidence if item.get('section_heading') == '## Usage view']
             self.assertEqual(item['allowed'], ['unknown'])
             result[item['ref'] - 1] = [item['ref'], 'unknown', start, 2]
-            return reply(result)
+            return selected_reply(payload, result)
 
         raw = lambda path: notes if '/_posts/' in path else LOG
         with self.assertRaisesRegex(r.Closed, 'excerpt'):
@@ -953,7 +986,7 @@ script sample:
             item, = [item for item in evidence if note.splitlines()[0] == item['lines'][0]]
             self.assertEqual(item['lines'], note.splitlines()[:3])
             rows[item['ref'] - 1] = [item['ref'], 'optional', 1, 1 if shorten else len(item['lines'])]
-            return reply(rows)
+            return selected_reply(payload, rows)
 
         with reviewed_passages(notes, ('energy', '\n'.join(note.splitlines()[:3]))):
             packet, chunks = analyse(raw=raw, provider=provider)
@@ -1008,7 +1041,7 @@ script sample:
                             rows.append([offered['ref'], choice, 1, len(offered['lines'])])
                         else:
                             rows.append(dismiss_if_allowed(offered))
-                    return reply(rows)
+                    return selected_reply(payload, rows)
 
                 # The separate meter view is independent; the focal item is reviewed
                 # only where its explicitly cited prerequisite is attributable.
@@ -1063,7 +1096,7 @@ script sample:
                             rows.append(dismiss_if_allowed(item))
                         self.assertNotIn('Discord server', passage)
                         self.assertNotIn('disables all meters', passage)
-                    return reply(rows)
+                    return selected_reply(payload, rows)
 
                 generate = Mock(side_effect=provider)
                 # The Energy requirements and community example do not govern RF.
@@ -1118,7 +1151,7 @@ script sample:
                                   'none' if 'none' in item['allowed'] else 'unknown')
                         rows.append([item['ref'], choice, *([0, 0] if choice == 'none' else
                                                            [1, len(item['lines'])])])
-                    return reply(rows)
+                    return selected_reply(payload, rows)
 
                 generate = Mock(side_effect=provider)
                 packet, chunks = analyse(provider=generate, raw=lambda p: notes if '/_posts/' in p else LOG)
@@ -1177,7 +1210,7 @@ script sample:
                             choice = 'none' if 'none' in item['allowed'] else 'unknown'
                         rows.append([item['ref'], choice, *([0, 0] if choice == 'none' else
                                                            [1, len(item['lines'])])])
-                    return reply(rows)
+                    return selected_reply(payload, rows)
 
                 generate = Mock(side_effect=provider)
                 with reviewed_passages(notes, *([('esphome', rf)] if independent else [])):
@@ -1223,8 +1256,8 @@ script sample:
 
                     def provider(payload):
                         offers.extend(prompt(payload))
-                        return reply([[item['ref'], 'unknown', 1, len(item['lines'])]
-                                      for item in offers])
+                        return selected_reply(payload, [[item['ref'], 'unknown', 1, len(item['lines'])]
+                                                        for item in offers])
 
                     generate = Mock(side_effect=provider)
                     packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
@@ -1291,9 +1324,9 @@ script sample:
 
                 def provider(payload):
                     offers.extend(prompt(payload))
-                    return reply([[o['ref'], 'optional' if o['symbol'] == 'esphome' and
-                                   'optional' in o['allowed'] else 'unknown', 1, len(o['lines'])]
-                                  for o in offers])
+                    rows = [[o['ref'], 'optional' if o['symbol'] == 'esphome' and
+                             'optional' in o['allowed'] else 'unknown', 1, len(o['lines'])] for o in offers]
+                    return selected_reply(payload, rows)
 
                 config = r.Inventory(['esphome'])
                 generate = Mock(side_effect=provider)
@@ -1343,9 +1376,9 @@ script sample:
             'ESPHome devices can now receive radio-frequency signals.')
 
         def provider(payload):
-            return reply([[item['ref'], 'before', 1, len(item['lines'])]
-                          if item['symbol'] == 'esphome' else dismiss_if_allowed(item)
-                          for item in prompt(payload)])
+            rows = [[item['ref'], 'before', 1, len(item['lines'])]
+                    if item['symbol'] == 'esphome' else dismiss_if_allowed(item) for item in prompt(payload)]
+            return selected_reply(payload, rows)
 
         config = r.Inventory(['esphome'])
         packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
@@ -1383,9 +1416,10 @@ script sample:
 
                 def provider(payload):
                     observed.extend(prompt(payload))
-                    return reply([[item['ref'], 'optional' if item['symbol'] == 'esphome' and
-                                  'optional' in item['allowed'] else 'unknown', 1, len(item['lines'])]
-                                  for item in observed])
+                    rows = [[item['ref'], 'optional' if item['symbol'] == 'esphome' and
+                             'optional' in item['allowed'] else 'unknown', 1, len(item['lines'])]
+                            for item in observed]
+                    return selected_reply(payload, rows)
 
                 generate = Mock(side_effect=provider)
                 packet, chunks = r.analyse(public_api, lambda p: notes if '/_posts/' in p else LOG,
@@ -1421,9 +1455,9 @@ script sample:
         config = r.Inventory(['esphome'], {'esphome': [('packages/integrations/esphome.yaml', 1)]})
 
         def provider(payload):
-            return reply([[item['ref'], 'optional' if 'devices can now receive radio frequency signals' in
-                           ' '.join(item['lines']) else 'unknown', 1, len(item['lines'])]
-                          for item in prompt(payload)])
+            rows = [[item['ref'], 'optional' if 'devices can now receive radio frequency signals' in
+                     ' '.join(item['lines']) else 'unknown', 1, len(item['lines'])] for item in prompt(payload)]
+            return selected_reply(payload, rows)
 
         generate = Mock(side_effect=provider)
         # The timer restriction concerns a different device behavior, not RF reception.
@@ -1461,7 +1495,7 @@ script sample:
                         rows.append([item['ref'], 'unknown', 1, len(item['lines'])])
                     else:
                         rows.append(dismiss_if_allowed(item))
-                return reply(rows)
+                return selected_reply(payload, rows)
 
             packet, chunks = analyse(raw=raw, provider=provider)
             report = r.render(packet, SHA, CONF, chunks)[1]
@@ -1482,8 +1516,7 @@ script sample:
         raw = lambda path: notes if '/_posts/' in path else LOG
 
         def provider(payload):
-            return reply([[item['ref'], 'none', 0, 0] if 'none' in item['allowed'] else
-                          [item['ref'], 'unknown', 1, len(item['lines'])] for item in prompt(payload)])
+            return selected_reply(payload, [dismiss_if_allowed(item) for item in prompt(payload)])
 
         packet, chunks = analyse(raw=raw, provider=provider)
         report = r.render(packet, SHA, CONF, chunks)[1]
@@ -1506,7 +1539,7 @@ script sample:
                     result.append([item['ref'], 'unknown', 1, len(item['lines'])])
                 else:
                     result.append(dismiss_if_allowed(item))
-            return reply(result)
+            return selected_reply(payload, result)
 
         raw = lambda path: notes if '/_posts/' in path else LOG
         packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
@@ -1548,7 +1581,7 @@ script sample:
                             rows.append([item['ref'], disposition, 1, len(item['lines'])])
                         else:
                             rows.append(dismiss_if_allowed(item))
-                    return reply(rows)
+                    return selected_reply(payload, rows)
 
                 with reviewed_passages(notes, ('esphome', f'ESPHome devices {change}.')):
                     packet, chunks = r.analyse(public_api, raw, provider, SHA, MONTH, config)
@@ -1569,13 +1602,13 @@ script sample:
 
     def test_feature_excerpt_cannot_cite_only_heading_or_another_feature(self):
         chunks = [('notes', 1, 3, '## Energy dashboard\nMQTT discovery now reconnects.\nThe Energy dashboard adds a comparison view.')]
-        generate = Mock(return_value=reply([[1, 'unknown', 1, 2]]))
+        generate = Mock(return_value=reply([[1, 1, 1, 2]]))
         self.assertEqual(r.model_findings(generate, r.Inventory([]), chunks), [[1, 'unknown', 1, 2]])
         self.assertEqual(prompt(generate.call_args.args[0])[0]['allowed'], ['unknown'])
         self.assertEqual(r.candidate_evidence(r.Inventory([]), chunks)[0][1:3], (2, 3))
         for ref in (1, 2, 3):
             with self.assertRaisesRegex(r.Closed, 'excerpt'):
-                r.model_findings(Mock(return_value=reply([[1, 'unknown', ref, ref]])), r.Inventory([]), chunks)
+                r.model_findings(Mock(return_value=reply([[1, 1, ref, ref]])), r.Inventory([]), chunks)
 
 
 class ChangeUnitLedger(unittest.TestCase):
@@ -1605,7 +1638,7 @@ class ChangeUnitLedger(unittest.TestCase):
                 if 'Supervisor' in item['context']:
                     seen.append(item['evidence_kind'])
                     self.assertNotIn(self.CREDIT, item['lines'])
-            return reply([dismiss_if_allowed(row) for row in prompt(payload)])
+            return selected_reply(payload, [dismiss_if_allowed(row) for row in prompt(payload)])
 
         body = self.run_panel(dismiss)
         self.assertEqual(seen, ['repo-hint', 'unmapped', 'unmapped'])
@@ -1647,7 +1680,7 @@ class ChangeUnitLedger(unittest.TestCase):
                     rows.append([item['ref'], 'before', credit, credit])
                 else:
                     rows.append(dismiss_if_allowed(item))
-            return reply(rows)
+            return selected_reply(payload, rows)
 
         with self.assertRaisesRegex(r.Closed, 'excerpt'):
             self.run_panel(select_credit)
@@ -1661,7 +1694,7 @@ class ChangeUnitLedger(unittest.TestCase):
                     rows.append([item['ref'], 'before', change, change])
                 else:
                     rows.append(dismiss_if_allowed(item))
-            return reply(rows)
+            return selected_reply(payload, rows)
 
         body = self.run_panel(select_change_only)
         before = body.split('### Check before upgrading', 1)[1].split('\n### ', 1)[0]
