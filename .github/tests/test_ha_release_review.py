@@ -6,6 +6,7 @@ import io
 from contextlib import contextmanager
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -167,8 +168,9 @@ def issue(number, tag=PATCH, *, state='closed', author=r.BOT, body=None):
 
 
 class IssueAPI:
-    def __init__(self, *rows):
+    def __init__(self, *rows, tag=PATCH):
         self.rows = {row['number']: row for row in rows}
+        self.tag = tag
         self.calls = []
         self.writes = []
 
@@ -185,7 +187,7 @@ class IssueAPI:
         if path == ISSUES:
             assert payload is not None and method is None and set(payload) == {'title', 'body'}
             number = max(self.rows, default=80) + 1
-            self.rows[number] = {**issue(number, state='open'), **payload}
+            self.rows[number] = {**issue(number, self.tag, state='open'), **payload}
             return {'number': number}
         number = int(path.rsplit('/', 1)[-1])
         if payload is not None:
@@ -194,7 +196,119 @@ class IssueAPI:
         return self.rows[number]
 
 
+class FullMonthlyBrief(unittest.TestCase):
+    def test_full_month_keeps_subjects_exact_ranges_and_checks_under_final_budget(self):
+        base_notes = NOTES.replace('{% enddetails %}', '{% enddetails %}\n' +
+            '{% details "Home Assistant Supervisor" %}\n' +
+            ChangeUnitLedger.ADMIN + '\n\n' + ChangeUnitLedger.EXCEPTION + '\n{% enddetails %}')
+        domains = ('mqtt', 'esphome')
+        entries = '\n'.join(f'- Update {domains[i % 2]} sample {i} ([#{300000 + i}])' for i in range(254))
+        log = LOG.replace('### Frontend', entries + '\n### Frontend')
+        first = log[:log.index(entries)].count('\n') + 1
+        config = r.Inventory(list(domains) + ['supervisor'], {
+            'esphome': [('packages/integrations/esphome.yaml', 1)],
+            **CONF.facts, **ChangeUnitLedger.CFG.facts,
+        })
+        raw = lambda path: base_notes if '/_posts/' in path else log
+        for variant in ('unknown', 'after', 'mixed'):
+            with self.subTest(variant=variant):
+                def generate(payload):
+                    items = prompt(payload)
+                    self.assertEqual(len(items), 257)
+                    def choose(item):
+                        pref = variant
+                        if variant == 'mixed':
+                            pref = ('before' if item['symbol'] == 'mqtt.publish' else
+                                    'after' if item['ref'] % 4 < 2 else 'unknown')
+                        return pref if pref in item['allowed'] else 'unknown'
+                    return selected_reply(payload, [(item['ref'], choose(item)) for item in reversed(items)])
+
+                provider = Mock(side_effect=generate)
+                api = IssueAPI(tag=MONTH)
+                packet, _ = r.analyse(api, raw, provider, SHA, MONTH, config)
+                number = r.publish(api, packet, SHA, config, raw=raw)
+                provider.assert_called_once()
+                self.assertEqual(len(api.writes), 1)
+                body = api.rows[number]['body']
+                self.assertLessEqual(len(body.encode()), 60_000)
+                heading = '### Changelog evidence for manual review'
+                ledger = body.split(heading, 1)[1].split('\n### ', 1)[0]
+                self.assertIn('model choices', ledger)
+                self.assertIn('No trial', ledger)
+                self.assertNotIn('test instance', ledger)
+                self.assertIn('non-administrator user', body)
+                self.assertIn('external clients and runtime use were not verified', body)
+                self.assertIn('nonempty payload', body)
+                self.assertIn('Check `retain` and `payload`', body)
+                self.assertLess(body.index('Check `retain` and `payload`'), body.index(heading))
+                for i, domain in enumerate(domains):
+                    row = next(line for line in ledger.splitlines() if line.startswith(f'- **`{domain}`**'))
+                    self.assertIn(f'`{variant if variant != "mixed" else "unknown"}`:', row)
+                    if variant == 'mixed':
+                        self.assertIn('`after`:', row)
+                    expected = list(range(first + i, first + 254, 2))
+                    target = f'https://github.com/{r.SITE}/blob/{SITE}/source/changelogs/core-2026.12.markdown'
+                    self.assertEqual(sorted(map(int, re.findall(re.escape(target) + r'#L(\d+)\)', row))), expected)
+                    for pointer in r.repo_pointers(f'https://github.com/{r.REPO}/blob/{SHA}',
+                                                   config.facts.get(domain, CONF.facts['mqtt.publish'])).split(', '):
+                        url = pointer.rsplit('(', 1)[1].rstrip(')')
+                        self.assertEqual(body.count(url), 1)
+
+    def test_extreme_detailed_conditions_exceed_real_limit_without_writes(self):
+        panels = '\n'.join(
+            '{% details "MQTT" %}\n'
+            f'MQTT action `mqtt.publish` now rejects an empty retained message for sample {i}. '
+            + 'This does not affect existing nonempty payloads. ' * 14 + '\n{% enddetails %}'
+            for i in range(100)
+        )
+        head, breaking = NOTES.split('{% details', 1)
+        notes = head + panels + '\n' + breaking[breaking.index('## All changes'):]
+        raw = lambda path: notes if '/_posts/' in path else LOG
+        provider = Mock(side_effect=gemini_sample)
+        api = IssueAPI(tag=MONTH)
+        packet, _ = r.analyse(api, raw, provider, SHA, MONTH, CONF)
+        provider.assert_called_once()
+        self.assertGreaterEqual(len(packet['findings']), 100)
+        with self.assertRaisesRegex(r.Closed, 'Issue body budget exceeded'):
+            r.publish(api, packet, SHA, CONF, raw=raw)
+        self.assertEqual(api.writes, [])
+
+    def test_render_accounts_for_wrapper_and_publish_preserves_user_text_on_overflow(self):
+        packet, chunks = analyse()
+        _, brief = r.render(packet, SHA, CONF, chunks)
+        with patch.object(r, 'MAX_ISSUE_BYTES', len(brief.encode())):
+            with self.assertRaisesRegex(r.Closed, 'Issue body budget exceeded'):
+                r.render(packet, SHA, CONF, chunks)
+
+        # The new issue fits, but user prose plus the managed block does not.
+        legacy = r.marker(MONTH) + '\n\n' + 'é' * 29_900
+        previous = issue(83, MONTH, body=legacy)
+        api = IssueAPI(previous)
+        with self.assertRaisesRegex(r.Closed, 'Issue body budget exceeded'):
+            r.publish(api, packet, SHA, CONF, raw=source)
+        self.assertEqual(api.writes, [])
+        self.assertEqual(api.rows[83], previous)
+
+    def test_ledger_links_the_full_wrapped_changelog_entry(self):
+        entry = '- Repair MQTT discovery reconnect ([#123458])\n  Only applies to retained discovery messages.'
+        log = LOG.replace('### Frontend', f'{entry}\n### Frontend')
+        packet, chunks = analyse(raw=lambda path: NOTES if '/_posts/' in path else log)
+        _, body = r.render(packet, SHA, CONF, chunks)
+        first = log[:log.index(entry)].count('\n') + 1
+        self.assertRegex(body, rf'- \*\*`mqtt`\*\* .*`after`: \[{first}–{first + 1}\]'
+                               rf'\(https://github\.com/{r.SITE}/blob/{SITE}/'
+                               rf'source/changelogs/core-2026\.12\.markdown#L{first}-L{first + 1}\)')
+
+
 class UpgradeBrief(unittest.TestCase):
+    def assert_owntracks_pointer(self, body, item):
+        pointer = re.search(r'Literal `mqtt\.publish` action references in checked-in YAML: (R\d+)\.', item)
+        self.assertIsNotNone(pointer)
+        assert pointer is not None
+        label = pointer.group(1)
+        self.assertIn(f'- {label}: [packages/integrations/owntracks.yaml:12]'
+                      f'(https://github.com/{r.REPO}/blob/{SHA}/packages/integrations/owntracks.yaml#L12)', body)
+
     def test_actionable_report_uses_exact_condition_exception_and_pinned_config(self):
         provider, raw = Mock(side_effect=gemini_sample), Mock(side_effect=source)
         # The only Energy passage in this reviewed fixture is a standalone addition.
@@ -521,14 +635,18 @@ class UpgradeBrief(unittest.TestCase):
         packet, chunks = r.analyse(public_api, lambda p: NOTES if '/_posts/' in p else log,
                                    provider, SHA, MONTH, config)
         for ref, (focal, _) in enumerate(r.candidate_matches(config, chunks), 1):
-            doc, _, _, _, lines, symbol, kind = focal
+            doc, first, last, _, lines, symbol, kind = focal
             if doc != 'changes' and kind != 'action':
                 continue
             with self.subTest(doc=doc, symbol=symbol):
                 choice = 'custom' if kind == 'custom' else 'after'
                 with patch.object(r, 'validate_findings', return_value=[[ref, choice, 1, 1]]):
                     defended = r.render(packet, SHA, config, chunks)[1]
-                self.assertIn(r.public_excerpt(lines), defended)
+                if doc == 'changes' and kind == 'repo-hint':
+                    self.assertEqual(first, last)
+                    self.assertRegex(defended, rf'- \*\*`{symbol}`\*\* .*`after`: .*markdown#L{first}\)')
+                else:
+                    self.assertIn(r.public_excerpt(lines), defended)
                 for forbidden in ('test that same path', 'representative call', 'test startup'):
                     self.assertNotIn(forbidden, defended)
                 self.assertIn('No trial recommended', defended)
@@ -642,8 +760,8 @@ class UpgradeBrief(unittest.TestCase):
         opener.assert_called_once()
         _, body = r.render(packet, SHA, CONF, chunks)
         line = log.splitlines().index(entry) + 1
-        self.assertIn(f'#L{line}-L{line}', body)
-        self.assertIn('“Repair MQTT discovery reconnect”', body)
+        self.assertRegex(body, rf'- \*\*`mqtt`\*\* .*`after`: \[{line}\].*core-2026\.12\.markdown#L{line}\)')
+        self.assertNotIn('test that same path', body)
 
     def test_http_rejects_all_captured_legacy_rows_even_with_current_offer_id(self):
         self.assertEqual(len(LEGACY_ROWS), 47)
@@ -666,10 +784,11 @@ class UpgradeBrief(unittest.TestCase):
         _, body = r.render(packet, SHA, CONF, chunks)
         item = body.split('- **`mqtt.publish`**', 1)[1].split('\n-', 1)[0]
         for expected in ('#L8-L9', 'retained messages with an empty payload', 'nonempty payload are unaffected',
-                         'Literal `mqtt.publish` action references in checked-in YAML', 'owntracks.yaml#L12',
+                         'Literal `mqtt.publish` action references in checked-in YAML',
                          'Check `retain` and `payload` at those call sites',
                          'No runtime use or values were verified. No trial recommended'):
             self.assertIn(expected, item)
+        self.assert_owntracks_pointer(body, item)
         self.assertNotIn('confirmed incompatible', item)
 
     def test_http_renders_mqtt_call_site_checks_with_migration_or_rollback_caution(self):
@@ -696,10 +815,11 @@ class UpgradeBrief(unittest.TestCase):
                 _, body = r.render(packet, SHA, CONF, chunks)
                 item = body.split('- **`mqtt.publish`**', 1)[1].split('\n-', 1)[0]
                 for expected in ('#L8-L9', 'retained messages with an empty payload',
-                                 'Literal `mqtt.publish` action references in checked-in YAML', 'owntracks.yaml#L12',
+                                 'Literal `mqtt.publish` action references in checked-in YAML',
                                  'Check `retain` and `payload` at those call sites',
                                  'No runtime use or values were verified.', caution):
                     self.assertIn(expected, item)
+                self.assert_owntracks_pointer(body, item)
                 self.assertNotIn('confirmed incompatible', item)
                 if disposition == 'rollback':
                     self.assertIn('No rehearsal recommended.', item)
@@ -1114,8 +1234,12 @@ script sample:
         ref = next(ref for ref, disposition, _, _ in packet['findings'] if disposition == 'rollback')
         with patch.object(r, 'validate_findings', return_value=[[ref, 'rollback', 1, 1]]):
             defended = r.render(packet, SHA, CONF, chunks)[1]
-        self.assertIn('cannot be undone by downgrading', defended)
-        self.assertIn('No rehearsal recommended', defended)
+        source_line = next(i for i, line in enumerate(notes.splitlines(), 1) if 'cannot be undone by downgrading' in line)
+        manual = defended.split('### Unmatched changes for manual review', 1)[1].split('</details>', 1)[0]
+        self.assertIn('Model: `rollback`', manual)
+        self.assertIn('no rehearsal recommended', manual)
+        self.assertRegex(manual, rf'\[Other integration\]\(https://github\.com/{r.SITE}/blob/{SITE}/'
+                                 rf'source/_posts/2026-12-02-release-202612\.markdown#L{source_line}-L{source_line}\)')
         self.assertNotIn('rehearse restoring it', defended)
 
     def test_unmapped_changes_keep_citations_without_repeating_the_checklist(self):
@@ -1598,7 +1722,7 @@ script sample:
                 if name in ('missing', 'ambiguous', 'other patch'):
                     self.assertIn('#receiver-requirements', json.dumps(offer))
                     self.assertIn('receiver-requirements', row)
-                    self.assertIn('target not verified', row)
+                    self.assertIn('targets unverified', row)
                     self.assertEqual(row.count('.markdown#L'), 2)  # Focal range and its heading only.
                     self.assertNotIn(requirement, json.dumps(offer))
                 if trial:

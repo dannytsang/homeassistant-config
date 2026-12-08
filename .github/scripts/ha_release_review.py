@@ -1733,17 +1733,12 @@ def esphome_rf_effect(candidate):
     return 'uncertain'
 
 
-def repo_pointers(base, facts):
-    links = [f'[{path}:{line}]({base}/{path}#L{line})' if line else f'[CI manifest]({base}/{path})'
-             for path, line in facts]
-    pointer = ', '.join(links[:5])
-    if len(links) > 5:
-        pointer += f' and {len(links) - 5} more checked-in matches'
-    return pointer
+def repo_link(base, fact):
+    path, line = fact
+    return f'[{path}:{line}]({base}/{path}#L{line})' if line else f'[CI manifest]({base}/{path})'
 
 
-def recommendation(symbol, kind, disposition, base, config, excerpt, audience='', rf_effect=None,
-                   *, action=None):
+def repo_facts(config, symbol, kind):
     facts = config.facts.get(symbol, ())
     action_hint = False
     if kind == 'repo-hint' and not facts:
@@ -1752,7 +1747,28 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         facts = sorted({fact for name, refs in config.facts.items() if name.startswith(symbol + '.')
                         for fact in refs})
         action_hint = bool(facts)
-    pointer = repo_pointers(base, facts)
+    return facts, action_hint
+
+
+def repo_pointers(base, facts, *, index=None):
+    pointers = []
+    for fact in facts[:5]:
+        if index is None:
+            pointers.append(repo_link(base, fact))
+        else:
+            # Plain IDs avoid Markdown reference definitions interfering with
+            # unrelated human text elsewhere in a managed issue.
+            pointers.append(index.setdefault(fact, f'R{len(index) + 1}'))
+    pointer = ', '.join(pointers)
+    if len(facts) > 5:
+        pointer += f' and {len(facts) - 5} more checked-in matches'
+    return pointer
+
+
+def recommendation(symbol, kind, disposition, base, config, excerpt, audience='', rf_effect=None,
+                   *, action=None, repo_index=None):
+    facts, action_hint = repo_facts(config, symbol, kind)
+    pointer = repo_pointers(base, facts, index=repo_index)
     if kind in ('unresolved-narrative', 'citation-only-narrative') or not excerpt:
         where = f'Repository references: {pointer}. ' if pointer else ''
         return (where + 'Complete eligibility or the supporting wording could not be verified. '
@@ -1822,7 +1838,8 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
                 'If installed via HACS, compare its installed version and maintainer compatibility notes with this '
                 'Core change. No trial recommended until eligibility is verified.')
     if kind == 'custom-api':
-        inventory_link = f'[CI inventory]({base}/.github/ci/external-integrations.json)'
+        inventory_link = (f'[CI inventory]({base}/.github/ci/external-integrations.json)' if repo_index is None
+                          else 'CI inventory above')
         return (f'Compare the installed versions of custom components with the {inventory_link} and their maintainer notes. '
                 'Confirm use of the affected API before deciding on a trial. '
                 'CI does not verify installed versions.')
@@ -1888,13 +1905,16 @@ def render(packet, sha, config, chunks):
         lines.append('Only separately reviewed changes or complete input conditions with literal checked-in calls '
                      'get a household recommendation. Everything else remains in the manual review range below.')
     else:
-        lines.append('Findings use the initial monthly release sections, not later patch sections.')
-        lines.append('Highlights without an attributable change statement were not assessed for applicability. '
-                     f'They remain for [manual review in the complete official notes]({urls["notes"]}).')
+        lines.append('Citations cover the initial monthly release, not later patches. Unattributed highlights '
+                     'remain for manual review in the complete notes above.')
+        lines.append('Model choices describe triage, not permission to test or a finding of household impact. '
+                     'Follow the specific checks below; R-numbers identify pinned repository evidence.')
     lines.append('Item-specific trials require reviewed evidence from the complete source for this exact version. '
                  'Related passages are pointers, not a complete list of eligibility rules.')
 
     grouped = {kind: [] for kind in DISPOSITIONS if kind != 'none'}
+    repo_index = None if patch else {}
+    changelog = {}
     if input_check:
         # Use proof from this render's pinned source and inventory, not from a
         # model disposition or excerpt. This permits inspection only.
@@ -1907,7 +1927,7 @@ def render(packet, sha, config, chunks):
             f'  Literal `{symbol}` action references in checked-in YAML: {pointers}. '
             f'Inspect {fields} at these call sites against the quoted condition before upgrading. '
             'No runtime use or values were verified; no trial recommended.')
-    unmatched = []
+    unmatched = {}
     none = 0
     for ref, disposition, _, _ in findings:
         if patch and not integer(ref, len(candidates)):
@@ -1951,25 +1971,43 @@ def render(packet, sha, config, chunks):
             if rf_effect:
                 rf_effect = 'uncertain'
         url = urls[doc] + ('' if doc == 'patch' else f'#L{start + first - 1}-L{start + last - 1}')
-        reference = f'[{DOC_NAMES[doc]}]({url})'
+        action = (reviewed_action(tag, focal, governing, candidate, disposition)
+                  if excerpt and (first, last) == (1, len(source)) else None)
+        contexts = document_context(governing, candidate)
+        if (doc == 'changes' and kind == 'repo-hint' and excerpt and action is None and not contexts
+                and rf_effect is None and disposition not in MIGRATION_SIGNALS):
+            # A generic repo hint licenses only manual inspection. Keep every
+            # mapping and complete source range, without repeating boilerplate
+            # or reproducing the changelog itself in the household checklist.
+            left, right = start + first - 1, start + last - 1
+            label = str(left) if left == right else f'{left}–{right}'
+            if left == right:
+                url = f'{urls[doc]}#L{left}'  # Same exact span as #Lx-Lx.
+            changelog.setdefault(symbol, {}).setdefault(selected, []).append(f'[{label}]({url})')
+            continue
+        link_label = DOC_NAMES[doc] if patch else ('Notes' if doc == 'notes' else 'Changelog')
+        reference = f'[{link_label}]({url})'
         if doc == 'patch' and (pr := re.search(r'\[(frontend)?#([1-9][0-9]{0,8})\]', source[0])):
             project = 'frontend' if pr[1] else 'core'
             reference += f' · [change #{pr[2]}](https://github.com/home-assistant/{project}/pull/{pr[2]})'
         if doc == 'patch':
             reference += f' (release body L{start + first - 1}–L{start + last - 1})'
         supplemental = []
-        for context in document_context(governing, candidate):
+        unresolved_refs = []
+        for context in contexts:
             if 'more' in context:
                 supplemental.append(f'{context["more"]} more same-subject sections in the [pinned post]({urls[doc]}).')
                 continue
             original = public_excerpt([context.get('reference', '')]) or 'Source reference'
             if 'first' not in context:
-                supplemental.append(f'Original reference “{original}” (target not verified; see the cited source).')
+                unresolved_refs.append(f'“{original}”')
                 continue
             link_label = 'Linked passage' if 'reference' in context else 'Possible related passage'
             target = f'{urls[doc]}#L{context["first"]}-L{context["last"]}'
             detail = f' “{context["excerpt"]}”' if context['excerpt'] else ' (read the full cited range)'
             supplemental.append(f'[{link_label}]({target}){detail}.')
+        if unresolved_refs:
+            supplemental.append('Original references (targets unverified): ' + ', '.join(unresolved_refs) + '.')
         label = 'Public source excerpt' if excerpt else 'Read the cited source; no safe short excerpt was available'
 
         if governing is not None and governing.heading and not governing.audited:
@@ -1980,36 +2018,59 @@ def render(packet, sha, config, chunks):
         if kind in ('unmapped', 'custom-api') and (panel := panel_title(heading)):
             audience = panel_audience(source[0])
             subject = audience or public_excerpt([panel]) or subject
-        if (kind == 'unmapped' and disposition == 'unknown' and not audience
-                and is_breaking(candidate) and not supplemental):
-            # Keep individually navigable citations without turning every unmatched
-            # breaking entry into a generic household recommendation.
-            unmatched.append(f'- [{subject}]({url})')
+        if not patch and kind == 'unmapped' and not audience and is_breaking(candidate):
+            # No checked-in match or identified audience: keep the exact range
+            # and supplemental pointers without presenting a model choice as a
+            # household migration, rollback or other recommendation.
+            context_text = ' ' + ' '.join(supplemental) if supplemental else ''
+            unmatched.setdefault(selected, []).append(f'- [{subject}]({url}).{context_text}')
             continue
         extra = ' ' + ' '.join(supplemental) if supplemental else ''
-        action = (reviewed_action(tag, focal, governing, candidate, disposition)
-                  if excerpt and (first, last) == (1, len(source)) else None)
         advice = recommendation(symbol, kind, disposition, base, config, excerpt, audience, rf_effect,
-                                action=action)
-        grouped[disposition].append(f'- **{subject}** — {reference}. '
+                                action=action, repo_index=repo_index)
+        model = '' if patch else f' · model: `{selected}`'
+        grouped[disposition].append(f'- **{subject}** — {reference}{model}. '
                                     f'{label}{": “" + excerpt + "”" if excerpt else "."}{extra}\n'
                                     f'  {advice}')
     if config.external:
         names = ', '.join(f'`{name}`' for name in sorted(config.external & EXTERNAL_HINTS))
-        grouped['custom'].append(f'- [CI inventory]({base}/.github/ci/external-integrations.json): {names}. '
+        inventory_label = f'[CI inventory]({base}/.github/ci/external-integrations.json)' if patch else 'CI inventory above'
+        grouped['custom'].append(f'- {inventory_label}: {names}. '
                                  'Compare installed custom components and versions with their maintainers’ notes; '
                                  'this list verifies neither installation nor compatibility.')
-    if unmatched:
-        noun = 'entry' if len(unmatched) == 1 else 'entries'
-        grouped['unknown'].extend([
-            '', f'{len(unmatched)} backward-incompatible {noun} with no allowlisted repository match. '
-            'Applicability was not established; check the relevant entries against the live UI and installations.',
-            '', '<details><summary>Official citations for unmatched changes</summary>', '', *unmatched,
-            '', '</details>',
-        ])
     for disposition, rows in grouped.items():
         if rows:
-            lines.extend(['', f'### {DISPOSITIONS[disposition]}', '', *rows])
+            heading = ('After-upgrade triage' if not patch and disposition == 'after' else DISPOSITIONS[disposition])
+            lines.extend(['', f'### {heading}', '', *rows])
+    if unmatched:
+        count = sum(map(len, unmatched.values()))
+        noun = 'entry' if count == 1 else 'entries'
+        lines.extend(['', '### Unmatched changes for manual review', '',
+                      f'{count} backward-incompatible {noun} with no allowlisted repository match. '
+                      'Applicability was not established. Open the pinned ranges for the full change and conditions; '
+                      'labels are model choices. Check your live UI and installations. No trial is recommended. '
+                      'Read migration prerequisites; do not assume a version downgrade alone will reverse the change.',
+                      '', '<details><summary>Official citations for unmatched changes</summary>', ''])
+        for choice, rows in unmatched.items():
+            lines.extend([f'Model: `{choice}`', ''])
+            if choice == 'rollback':
+                lines.extend(['Confirm a pre-upgrade backup; no rehearsal recommended.', ''])
+            lines.extend([*rows, ''])
+        lines.append('</details>')
+    if changelog:
+        lines.extend(['', '### Changelog evidence for manual review', '',
+                      'Labels below are model choices, not household checks. Line numbers link to exact pinned ranges for '
+                      'the change wording and any conditions; excerpts are not repeated here. Repository hints '
+                      'do not verify use of the affected path. No trial recommended for these entries.'])
+        lines.append('')
+        for symbol, choices in changelog.items():
+            facts, _ = repo_facts(config, symbol, 'repo-hint')
+            pointers = repo_pointers(base, facts, index=repo_index)
+            choices_text = '; '.join(f'`{choice}`: {", ".join(links)}' for choice, links in choices.items())
+            lines.append(f'- **`{symbol}`**' + (f' ({pointers})' if pointers else '') + f' — {choices_text}')
+    if repo_index:
+        lines.extend(['', '### Checked-in reference index', '',
+                      *(f'- {label}: {repo_link(base, fact)}' for fact, label in repo_index.items())])
     if patch_source:
         scope = patch_source.scope()
         lines.extend(['', '### Manual review — unresolved patch applicability', '',
@@ -2034,7 +2095,9 @@ def render(packet, sha, config, chunks):
                   'device/entity availability, migrations, and runtime behaviour were not checked. '
                   'Check these manually and confirm backups and rollback before upgrading. No deployment was performed.'])
     body = '\n'.join(lines)
-    require(len(body.encode('utf-8')) <= MAX_ISSUE_BYTES, 'Issue body budget exceeded; no partial review was published')
+    identity = marker(tag)
+    new_issue = managed_body(identity, body.removeprefix(identity + '\n\n'))
+    require(len(new_issue.encode('utf-8')) <= MAX_ISSUE_BYTES, 'Issue body budget exceeded; no partial review was published')
     return title, body
 
 
