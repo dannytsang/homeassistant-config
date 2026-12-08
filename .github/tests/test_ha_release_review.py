@@ -51,6 +51,17 @@ PATCH_BODY = '- Repair MQTT discovery reconnect ([#123458])\n- Update translatio
 CONF = r.Inventory(['mqtt', 'openid', 'delete', 'sensor'],
                    {'mqtt.publish': [('packages/integrations/owntracks.yaml', 12)],
                     'openid': [('.github/ci/external-integrations.json', None)]}, ['openid'])
+# Captured findings only, in original response order, from the a9bbc4e0 wire contract.
+LEGACY_ROWS = [
+    [4, 2, 1, 6], [5, 1, 1, 5], [6, 1, 1, 1], [7, 2, 1, 7], [8, 2, 1, 3], [9, 2, 1, 2],
+    [10, 2, 1, 2], [11, 2, 1, 2], [12, 2, 1, 2], [13, 2, 1, 3], [14, 2, 1, 2], [15, 1, 1, 3],
+    [16, 1, 1, 3], [17, 2, 1, 2], [18, 2, 1, 2], [19, 2, 1, 2], [20, 2, 1, 2], [21, 1, 1, 7],
+    [22, 1, 1, 2], [23, 2, 1, 2], [24, 1, 1, 5], [25, 2, 1, 2], [26, 2, 1, 2], [27, 2, 1, 2],
+    [28, 1, 1, 9], [29, 2, 1, 2], [30, 2, 1, 2], [31, 1, 1, 4], [32, 2, 1, 7], [33, 2, 1, 2],
+    [34, 1, 1, 5], [35, 1, 1, 3], [36, 2, 1, 2], [37, 4, 1, 4], [38, 2, 1, 3], [39, 2, 1, 2],
+    [40, 2, 1, 6], [41, 2, 1, 4], [42, 1, 1, 2], [43, 1, 1, 4], [44, 1, 1, 8], [45, 1, 1, 2],
+    [46, 2, 1, 4], [47, 2, 1, 2], [48, 4, 1, 6], [49, 2, 1, 2], [50, 2, 1, 5],
+]
 
 
 def fixed_http(body, extra=0):
@@ -90,7 +101,7 @@ def selected_reply(payload, rows):
     for ref, label, *_ in rows:
         item = items[ref]
         index = item['allowed'].index(label)
-        result.append([ref, index + 1, item['excerpt_refs'][index]])
+        result.append([ref, index + 1])
     return bound_reply(payload, result)
 
 
@@ -584,8 +595,8 @@ class UpgradeBrief(unittest.TestCase):
 
     def test_invented_ids_prose_cross_scope_and_wrong_types_are_rejected(self):
         chunks = [('changes', 1, 2, '- MQTT discovery update ([#12345])\n- Unrelated update ([#12346])')]
-        cases = [[[2, 1, 1]], [[True, 1, 1]], [[1, 1, 2]], [[1, 'before', 1]],
-                 [[1, 1, 1, '@all https://invalid.example']], [[1, 2, False]]]
+        cases = [[[2, 1]], [[True, 1]], [[1.0, 1]], [[1, 'before']],
+                 [[1, 1, 1, '@all https://invalid.example']], [[1, False]]]
         for rows in cases:
             with self.subTest(rows=rows), self.assertRaises(r.Closed) as exc:
                 r.model_findings(lambda payload: bound_reply(payload, rows), CONF, chunks)
@@ -618,11 +629,11 @@ class UpgradeBrief(unittest.TestCase):
         def respond(request, *, timeout):
             payload = json.loads(request.data)
             rows = []
-            for item in prompt(payload):
+            for item in reversed(prompt(payload)):
                 choice = 'after' if item['symbol'] == 'mqtt' else 'unknown'
                 index = item['allowed'].index(choice)
-                self.assertIn('excerpt_refs', item)
-                rows.append([item['ref'], index + 1, item['excerpt_refs'][index]])
+                self.assertNotIn('excerpt_refs', item)
+                rows.append([item['ref'], index + 1])
             return fixed_http(json.dumps(bound_reply(payload, rows)).encode())
 
         with patch.object(r.OPENER, 'open', side_effect=respond) as opener:
@@ -633,6 +644,33 @@ class UpgradeBrief(unittest.TestCase):
         line = log.splitlines().index(entry) + 1
         self.assertIn(f'#L{line}-L{line}', body)
         self.assertIn('“Repair MQTT discovery reconnect”', body)
+
+    def test_http_rejects_all_captured_legacy_rows_even_with_current_offer_id(self):
+        self.assertEqual(len(LEGACY_ROWS), 47)
+        for bound, error in ((False, 'offer identity'), (True, 'row shape')):
+            def respond(request, **_kwargs):
+                payload = json.loads(request.data)
+                envelope = bound_reply(payload, LEGACY_ROWS) if bound else reply(LEGACY_ROWS)
+                return fixed_http(json.dumps(envelope).encode())
+
+            with self.subTest(bound=bound), patch.object(r.OPENER, 'open', side_effect=respond) as opener:
+                with self.assertRaisesRegex(r.Closed, error):
+                    analyse(provider=r.gemini('fixture-key'))
+                opener.assert_called_once()
+
+    def test_unknown_mqtt_applicability_still_points_to_literal_calls_and_fields(self):
+        def provider(payload):
+            return selected_reply(payload, [[item['ref'], 'unknown'] for item in prompt(payload)])
+
+        packet, chunks = analyse(provider=provider)
+        _, body = r.render(packet, SHA, CONF, chunks)
+        item = body.split('- **`mqtt.publish`**', 1)[1].split('\n-', 1)[0]
+        for expected in ('#L8-L9', 'retained messages with an empty payload', 'nonempty payload are unaffected',
+                         'Literal `mqtt.publish` action references in checked-in YAML', 'owntracks.yaml#L12',
+                         'Check `retain` and `payload` at those call sites',
+                         'No runtime use or values were verified. No trial recommended'):
+            self.assertIn(expected, item)
+        self.assertNotIn('confirmed incompatible', item)
 
     def test_http_rejects_wrong_finding_or_disposition(self):
         def run(generate):
@@ -646,16 +684,14 @@ class UpgradeBrief(unittest.TestCase):
 
         def respond(request, **kwargs):
             payload = json.loads(request.data)
-            captured[:] = [[item['ref'], 1, item['excerpt_refs'][0]] for item in prompt(payload)]
+            captured[:] = [[item['ref'], 1] for item in prompt(payload)]
             return fixed_http(json.dumps(bound_reply(payload, captured)).encode())
 
         run(respond)
         first, second, *_ = captured
         bad_rows = (
-            ([first[0], first[1], second[2]], 'excerpt reference'),
-            ([second[0], 2, second[2]], 'excerpt reference'),
-            ([second[0], 1, str(second[2])], 'excerpt reference'),
-            ([second[0], 1, False], 'excerpt reference'),
+            ([first[0], 2], 'disposition option index is not allowed'),
+            ([second[0], 1, 1], 'row shape'),
             ([second[0], 1, 1, 2], 'row shape'),
         )
         for row, error in bad_rows:
@@ -667,7 +703,8 @@ class UpgradeBrief(unittest.TestCase):
             run(lambda request, **_kwargs: fixed_http(json.dumps(bound_reply(
                 json.loads(request.data), [first, first, *captured[2:]])).encode()))
 
-    def test_http_rejects_stale_offer_even_when_excerpt_reference_matches(self):
+    def test_http_rejects_stale_offer_even_when_selection_rows_match(self):
+        # These same sources previously collided on the compact excerpt ID.
         def chunks(fixture):
             return [('changes', 1, 1, f'- Repair MQTT discovery on reconnect test fixture {fixture} ([#100001])')]
 
@@ -678,7 +715,7 @@ class UpgradeBrief(unittest.TestCase):
             item, = prompt(payload)
             index = item['allowed'].index('after')
             binding = request_offer(payload)['offer_id']
-            rows = [[item['ref'], index + 1, item['excerpt_refs'][index]]]
+            rows = [[item['ref'], index + 1]]
             offered.append((binding, rows))
             old_binding, old_rows = offered[0]
             return fixed_http(json.dumps(reply(old_rows, binding=old_binding)).encode())
@@ -695,6 +732,8 @@ class UpgradeBrief(unittest.TestCase):
             run(24451)
         self.assertEqual(offered[0][1], offered[1][1])
         self.assertNotEqual(offered[0][0], offered[1][0])
+        self.assertEqual(run(24451, lambda request, **_kwargs: fixed_http(json.dumps(
+            bound_reply(json.loads(request.data), offered[1][1])).encode())), [[1, 'after', 1, 1]])
         for binding in (None, False, '', '0' * 64):
             with self.subTest(binding=binding), self.assertRaisesRegex(r.Closed, 'offer identity'):
                 run(19875, lambda *_args, **_kwargs: fixed_http(json.dumps(reply([None], binding=binding)).encode()))
@@ -726,6 +765,7 @@ class UpgradeBrief(unittest.TestCase):
         self.assertIn(f'#L{line}-L{line}', item)
         self.assertIn('no safe short excerpt', item)
         self.assertNotIn('Repair MQTT discovery reconnect', body)
+        self.assertIn('Confirm the scope and exact requirements in the cited source', body)
         self.assertIn('try receiving a known signal', body)
 
     def test_http_replays_monthly_and_exact_patch_to_matching_issues(self):
@@ -776,7 +816,7 @@ class UpgradeBrief(unittest.TestCase):
         # Index 2 is valid for ref 2 in the same reply, but ref 1 has just one option.
         for invalid in (2, True, False, 0, -1, '1', 'unknown', 1.0, None, [], {}):
             with self.subTest(index=invalid):
-                generate = Mock(side_effect=lambda payload: bound_reply(payload, [[1, invalid, 1]]))
+                generate = Mock(side_effect=lambda payload: bound_reply(payload, [[1, invalid]]))
                 with self.assertRaisesRegex(r.Closed, 'disposition option index is not allowed'):
                     r.model_findings(generate, CONF, chunks, MONTH)
                 generate.assert_called_once()
@@ -802,8 +842,8 @@ class UpgradeBrief(unittest.TestCase):
         self.assertRegex(request_offer(payload)['offer_id'], r'^[0-9a-f]{64}$')
         findings = schema['properties']['findings']
         self.assertNotIn('maxItems', findings)
-        self.assertEqual(findings['items'], {'type': 'array', 'minItems': 3, 'maxItems': 3,
-                                            'prefixItems': [{'type': 'integer'}] * 3})
+        self.assertEqual(findings['items'], {'type': 'array', 'minItems': 2, 'maxItems': 2,
+                                            'prefixItems': [{'type': 'integer'}] * 2})
         self.assertEqual(payload['generationConfig']['maxOutputTokens'], 8192)
         self.assertEqual([item['symbol'] for item in prompt(payload)], ['mqtt'])
         self.assertEqual(rows, [[1, 'after', 1, 1]])
@@ -1774,7 +1814,7 @@ script sample:
         self.assertEqual(prompt(generate.call_args.args[0])[0]['allowed'], ['unknown'])
         self.assertEqual(r.candidate_evidence(r.Inventory([]), chunks)[0][1:3], (2, 3))
         for ref in (1, 2, 3):
-            with self.assertRaisesRegex(r.Closed, 'excerpt'):
+            with self.assertRaisesRegex(r.Closed, 'row shape'):
                 r.model_findings(lambda payload: bound_reply(payload, [[1, 1, ref]]), r.Inventory([]), chunks)
 
 
@@ -1862,6 +1902,9 @@ class ChangeUnitLedger(unittest.TestCase):
         before = body.split('### Check before upgrading', 1)[1].split('\n### ', 1)[0]
         self.assertIn('requires an administrator user', before)
         self.assertIn('non-administrator user', before)
+        self.assertIn('integration hint', before)
+        self.assertIn('does not verify any client calls or account roles', before)
+        self.assertIn('external clients and runtime use were not verified', before)
         self.assertNotIn('Matter Hub', before)
 
 
