@@ -409,18 +409,87 @@ class UpgradeBrief(unittest.TestCase):
                     with patch.object(r, 'validate_findings', return_value=[[1, disposition, *bounds]]):
                         self.assertEqual(report, r.render(packet, SHA, inventory, chunks)[1])
 
+    def test_exact_patch_peer_rules_distinguish_two_paths_in_the_same_integration(self):
+        base = f'https://github.com/home-assistant/core/releases/tag/{PATCH}'
+        for link, duplicate, resolves in (
+            ('', False, False), ('#receiver-rules', False, True),
+            (base + '#receiver-rules', False, True), (base + '#missing', False, False),
+            (base + '#receiver-rules', True, False),
+            (base.rsplit('.', 1)[0] + '.2#receiver-rules', False, False),
+            (base.replace('/core/', '/frontend/') + '#receiver-rules', False, False),
+            ('https://example.invalid' + base.split('github.com')[1] + '#receiver-rules', False, False),
+        ):
+            with self.subTest(link=link, duplicate=duplicate):
+                pointer = f', subject to the [receiver rules]({link})' if link else ''
+                notes = (f'## Repairs\n- Repair MQTT discovery reconnect{pointer} ([#123458])\n'
+                         '- Repair MQTT retained-message decoding ([#123459])\n'
+                         '## Receiver rules\nOnly administrators may use the repaired MQTT discovery reconnect path.\n'
+                         '## Other conditions\nSome repaired MQTT operations require a supervised session.\n'
+                         '## Zigbee\nZigbee pairing requires a hub.\n'
+                         + ('## Receiver rules\n' if duplicate else ''))
+
+                def api(path):
+                    data = public_api(path)
+                    return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
+
+                offers = []
+
+                def provider(payload):
+                    offers.extend(prompt(payload))
+                    return reply([[o['ref'], 'unknown', 1, 1] for o in offers])
+
+                inventory = r.Inventory(['mqtt'])
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(api, source, generate, SHA, PATCH, inventory)
+                generate.assert_called_once()
+                reconnect, decoding = offers
+                for offer in offers:
+                    self.assertEqual(offer['allowed'], ['unknown'])
+                    self.assertNotIn('Zigbee', json.dumps(offer))
+                    uncertain_rows = [row for row in offer['document_context'] if row.get('first') == 6]
+                    self.assertEqual(len(uncertain_rows), 1, 'Both paths need a citation to the unresolved shared scope')
+                    uncertain, = uncertain_rows
+                    self.assertEqual((uncertain['last'], uncertain['unresolved']), (7, True))
+                    self.assertIn('supervised session', uncertain['excerpt'])
+                direct, = [row for row in reconnect['document_context'] if row.get('first') == 4]
+                self.assertEqual(direct['last'], 5)
+                self.assertEqual(direct.get('anchor'), 'receiver-rules' if resolves else None)
+                self.assertIn('Only administrators', direct['excerpt'])
+                self.assertNotIn('Only administrators', json.dumps(decoding))
+                unresolved = [row for row in reconnect['document_context'] if row.get('reference') and 'first' not in row]
+                self.assertEqual([row['origin_first'] for row in unresolved], [2] if link and not resolves else [])
+                report = r.render(packet, SHA, inventory, chunks)[1]
+                a, b = report.split('- **`mqtt`** — ')[1:]
+                self.assertIn('release body L4–L5', a)
+                self.assertIn('Only administrators', a)
+                self.assertNotIn('Only administrators', b)
+                self.assertEqual(base + '#receiver-rules' in a, resolves)
+                if link and not resolves:
+                    self.assertIn('target not verified; see the [reference in the exact patch body (L2–L2)]', a)
+                    if not link.startswith(base):
+                        self.assertNotIn(link, report)
+                for row in (a, b):
+                    self.assertIn('Scope not established; possible governing passage (release body L6–L7)', row)
+                    self.assertIn('No trial recommended', row)
+                self.assertIn('No action indicated for 0 of 2', report)
+                for disposition, bounds in [('none', (0, 0)), ('after', (1, 1))]:
+                    with patch.object(r, 'validate_findings', return_value=[[1, disposition, *bounds],
+                                                                          [2, disposition, *bounds]]):
+                        self.assertEqual(report, r.render(packet, SHA, inventory, chunks)[1])
+
     def test_exact_patch_context_budget_does_not_drop_governing_ranges(self):
-        notes = '\n\n'.join(['Access conditions apply.'] * 17 +
-                            ['- Repair MQTT discovery reconnect ([#123458])'])
+        change = '- Repair MQTT discovery reconnect ([#123458])'
+        for notes in ('\n\n'.join(['Access conditions apply.'] * 17 + [change]),
+                      '\n\n'.join([change, '## Peer rules', *['MQTT operations may have access conditions.'] * 17])):
+            with self.subTest(peer=notes.startswith(change)):
+                def api(path):
+                    data = public_api(path)
+                    return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
 
-        def api(path):
-            data = public_api(path)
-            return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
-
-        generate = Mock()
-        with self.assertRaisesRegex(r.Closed, 'reference budget exceeded; no partial review'):
-            r.analyse(api, source, generate, SHA, PATCH, r.Inventory(['mqtt']))
-        generate.assert_not_called()
+                generate = Mock()
+                with self.assertRaisesRegex(r.Closed, 'reference budget exceeded; no partial review'):
+                    r.analyse(api, source, generate, SHA, PATCH, r.Inventory(['mqtt']))
+                generate.assert_not_called()
 
     def test_audited_incidental_patch_sibling_counts_without_dismissing_a_condition(self):
         notes = ('- Repair MQTT discovery reconnect ([#123458])\n'
