@@ -363,11 +363,10 @@ def evidence(api, raw, exact, *, pinned_site=None):
     chunks = monthly_sections(notes, changelog, f'{year}.{month}')
     if patch != '0':
         patch_text = exact.get('body')
-        require(isinstance(patch_text, str) and len(patch_text.encode('utf-8')) <= 250_000
-                and re.search(CHANGE_ENTRY, patch_text), 'Official exact patch notes are incomplete')
+        require(isinstance(patch_text, str) and patch_text.strip()
+                and len(patch_text.encode('utf-8')) <= 250_000, 'Official exact patch notes are incomplete')
         # Monthly files are validated for context and linked, but must never support a patch finding.
-        chunks = [('patch-document', 1, patch_text.rstrip('\n').count('\n') + 1, patch_text),
-                  *sections(patch_text, 'patch')]
+        chunks = [('patch-document', 1, len(patch_text.removesuffix('\n').split('\n')), patch_text)]
     else:
         chunks = [document, ('changes-document', 1, len(changelog.splitlines()), changelog), *chunks]
     require(0 < len(chunks) <= MAX_SECTIONS, 'Official source exceeded its section budget')
@@ -602,9 +601,6 @@ REVIEWED_ACTIONS = {
     ('2026.11.1', 'patch', 'cfa5b2e76cb254677021347f2067a6dafcb7a27a8c96eef9a0678c66c6998987'):
         {('mqtt', (16, 16), (16, 16), 'path-test')},
 }
-# Dismissal and trial eligibility are separate audits. No exact patch findings
-# are currently audited as incidental. An unaudited match remains visible.
-REVIEWED_PATCH_DISMISSALS = {}
 
 APP_USER = re.compile(r'^If you (?:use|run) the (?:community )?(?:add-on|app)\b', re.IGNORECASE)
 APP_DEVELOPER = re.compile(r'^For (?:add-on|app) developers:', re.IGNORECASE)
@@ -790,9 +786,6 @@ class NarrativeSource:
     audited: tuple[int, int] | None = None
     document: NarrativeDocument | None = None
     structured: bool = False
-    unresolved: tuple[tuple[int, int], ...] = ()
-    patch_items: tuple[tuple[int, int], ...] = ()
-    patch_peers: tuple[tuple[int, int], ...] = ()
 
 
 def section_evidence(focal: Candidate, governing: NarrativeSource | None) -> Candidate:
@@ -852,117 +845,52 @@ def reviewed_narrative(candidate: Candidate, governing: NarrativeSource | None) 
             and tuple(line.strip() for line in lines) == tuple(line.strip() for line in document.raw[first - 1:last]))
 
 
-def patch_peer_context(source, first, symbol):
-    """Account for non-change blocks independently of their Markdown role."""
-    doc = source.document
-
-    def words(text):
-        return ' '.join(re.findall(r'\w+', text.casefold()))
-
-    def contains(text, phrase):
-        return f' {phrase} ' in f' {text} '
-
-    subject = words(symbol)
-    paths = {}
-    for left, _ in source.patch_items:
-        # Only the change statement supplies its path, not a PR credit, a
-        # referenced label, or an owned prerequisite on a subsequent line.
-        statement = re.split(r'[,;.!?\[(]', doc.prose[left - 1], maxsplit=1)[0]
-        path = re.search(rf'(?<!\w){re.escape(subject)} (\w+(?: \w+)*)$', words(statement))
-        if path:
-            paths[left] = path[0]
-    headings = {line for line, _, _ in doc.headings}
-    other_terms = (ROOT_HINTS | PACKAGE_HINTS | EXTERNAL_HINTS) - AMBIGUOUS - {symbol}
-    for left, right in source.patch_peers:
-        if any(a <= right <= b for a, b in source.unresolved):
-            continue  # Enclosing scope was already accounted for separately.
-        text = without_link_targets(' '.join(doc.prose[left - 1:right]))
-        terms = words(text)
-        named = {root for root, path in paths.items() if contains(terms, path)}
-        body = [line for number, line in enumerate(doc.raw[left - 1:right], left)
-                if line.strip() and number not in headings]
-        other_subjects = {other for other in other_terms if subject_matches(other, text)}
-        lead = words(LIST_MARKER.sub('', body[0], count=1)) if len(body) == 1 else ''
-        leading_subject = any(lead.startswith(words(term) + ' ')
-                              for other in other_subjects for term in (other, *ALIASES.get(other, ())))
-        # Exclude a short, independently named sibling. A different subject in
-        # a longer or mixed passage is not proof that its other lines are unrelated.
-        separate = leading_subject and len(other_subjects) == 1 and not subject_matches(symbol, text)
-        if (len(body) == 1 and named and first not in named) or (not named and separate):
-            yield left, right, 'separate'
-        elif named == {first} and not other_subjects:
-            yield left, right, 'named'
-        elif other_subjects or (named and first not in named):
-            yield left, right, 'mixed'
-        else:
-            # Unnamed and shared scope are both a reason to cite and defer,
-            # not grounds to discard a range or impute an eligibility rule.
-            yield left, right, 'uncertain'
-
-
-def release_fragment(destination, patch_url):
+def release_fragment(destination):
     root, separator, fragment = destination.partition('#')
-    if separator and (not root or (patch_url and root == patch_url)):
+    if separator and not root:
         fragment = urllib.parse.unquote(fragment)
         if re.fullmatch(r'[\w-]+', fragment):
             return fragment
     return None
 
 
-def document_context(governing: NarrativeSource | None, candidate: Candidate, version=None):
+def document_context(governing: NarrativeSource | None, candidate: Candidate):
     """Expose separately citable context without using reference discovery as permission."""
-    if governing is None or governing.document is None:
+    if governing is None or governing.document is None or candidate[0] == 'patch':
         return []
     document = governing.document
-    doc, first, last, _, _, symbol, _ = candidate
-    patch_url = (f'https://github.com/home-assistant/core/releases/tag/{version}'
-                 if doc == 'patch' and matches(TAG, version) else None)
+    _, first, last, _, _, symbol, _ = candidate
     rows = []
     linked_ranges = set()
 
-    def add(left, right, lines, *, citation_only=False, unresolved=False, **kind):
+    def add(left, right, lines, **kind):
         masked = any(raw.strip() and not line for raw, line in
                      zip(document.raw[left - 1:right], lines, strict=True))
-        excerpt = public_excerpt(lines) if len(lines) <= 8 and not masked and not citation_only else ''
+        excerpt = public_excerpt(lines) if len(lines) <= 8 and not masked else ''
         rows.append(dict(kind, first=left, last=right, excerpt=excerpt))
-        if unresolved or (doc == 'patch' and not excerpt):
-            rows[-1]['unresolved'] = True
         linked_ranges.add((left, right))
-
-    for left, right in governing.unresolved:
-        add(left, right, document.prose[left - 1:right], unresolved=True)
 
     # Resolve only uniquely indexed same-document heading references. Preserve
     # unresolved anchors as text; inference from an absent link is never positive proof.
-    peer_roles = tuple(patch_peer_context(governing, first, symbol)) if doc == 'patch' else ()
-    peers = [(a, b, role) for a, b, role in peer_roles if role != 'separate']
-    uncertain_peers = {(a, b) for a, b, role in peers if role != 'named'}
-    pointer_only_peers = [(a, b) for a, b, role in peer_roles if role in ('mixed', 'separate')]
-    spans = ((first, last), *governing.unresolved, *((a, b) for a, b, _ in peers))
+
     links = (r'(?<!!)\[([^\]\n]+)\](?:\(<?([^\s)>]+)>?(?:[ \t]+"[^"\n]*")?\)'
              r'|\[([^\]\n]*)\])?')
     references = []
-    for origin_first, origin_last in spans:
-        span = '\n'.join(document.prose[origin_first - 1:origin_last])
-        for label, inline, key in (m.groups() for m in re.finditer(links, span)):
-            if inline is not None:
-                target = release_fragment(inline, patch_url)
-                original = label
-            else:
-                name = ' '.join((key or label).split()).casefold()
-                destinations = [dest for _, ref, dest in document.definitions if ' '.join(ref.split()).casefold() == name]
-                if key is None and not any(dest.startswith('#') or (patch_url and '#' in dest)
-                                           for dest in destinations):
-                    continue  # Bare labels and ordinary credits are not local requirements.
-                target = release_fragment(destinations[0], patch_url) if len(destinations) == 1 else None
-                original = f'[{label}][{key or label}]' if key is not None else label
-            references.append((f'{label} (#{target})' if target else original, target, origin_first, origin_last))
-    for reference, target, origin_first, origin_last in dict.fromkeys(references):
+    span = '\n'.join(document.prose[first - 1:last])
+    for label, inline, key in (m.groups() for m in re.finditer(links, span)):
+        if inline is not None:
+            target = release_fragment(inline)
+            original = label
+        else:
+            name = ' '.join((key or label).split()).casefold()
+            destinations = [dest for _, ref, dest in document.definitions if ' '.join(ref.split()).casefold() == name]
+            if key is None and not any(dest.startswith('#') for dest in destinations):
+                continue  # Bare labels and ordinary credits are not local requirements.
+            target = release_fragment(destinations[0]) if len(destinations) == 1 else None
+            original = f'[{label}][{key or label}]' if key is not None else label
+        references.append((f'{label} (#{target})' if target else original, target))
+    for reference, target in dict.fromkeys(references):
         unresolved_reference = {'reference': reference}
-        if doc == 'patch':
-            # The exact origin remains usable even for a foreign, malformed,
-            # missing or ambiguous destination. Never emit that URL as a link.
-            unresolved_reference.update(origin_first=origin_first, origin_last=origin_last)
         headings = [(line, level) for line, level, anchor in document.headings if anchor == target]
         if len(headings) != 1:
             rows.append(unresolved_reference)
@@ -976,20 +904,9 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate, ve
             right -= 1
         lines = lines[:right - left + 1]
         if document.belongs_to_base(left, right):
-            # A section link does not make every change under that heading a
-            # condition of this item. Keep the exact pointer, not the mixed quote.
-            mixed_items = any(a <= right and b >= left and not first <= a <= b <= last
-                              for a, b in (*governing.patch_items, *pointer_only_peers))
-            uncertain = ((origin_first, origin_last) in uncertain_peers
-                         or any(a <= right and left <= b for a, b in uncertain_peers))
-            add(left, right, lines, citation_only=mixed_items, unresolved=mixed_items or uncertain,
-                reference=reference, anchor=target)
+            add(left, right, lines, reference=reference, anchor=target)
         else:
             rows.append(unresolved_reference)
-    for left, right, role in peers:
-        if (left, right) not in linked_ranges:
-            add(left, right, document.prose[left - 1:right], citation_only=role == 'mixed',
-                unresolved=role != 'named', patch_peer=True)
     require(len(rows) <= 16, 'Narrative reference budget exceeded; no partial review was published')
     if governing.structured or allowed_dispositions(candidate) != {'unknown'}:
         return rows
@@ -1016,73 +933,6 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate, ve
     return rows
 
 
-def patch_passages(document):
-    """Partition the full exact body before selecting PR-linked changes.
-
-    Keep item ownership separate from the direct prose in its enclosing
-    sections. That prose (including the document preamble) may govern across
-    intervening list items; it never makes a sibling's text part of the claim.
-    """
-    roots = []
-    shared = {0: []}
-    stack = [(0, 0)]
-    item = None
-    headings = {line: depth for line, depth, _ in document.headings}
-    definitions = {line for line, _, _ in document.definitions}
-    for number, (raw, prose) in enumerate(zip(document.raw, document.prose, strict=True), 1):
-        if depth := headings.get(number):
-            while stack[-1][1] >= depth:
-                stack.pop()
-            stack.append((number, depth))
-            shared[number] = [(number, number)]  # Keep the heading distinct from prose.
-            item = None
-            continue
-        if not raw.strip() or number in definitions:
-            continue
-        expanded = raw.expandtabs(4)
-        indent = len(expanded) - len(expanded.lstrip())
-        if item is not None and indent >= item[1]:
-            item[2][1] = number
-            continue
-        marker = LIST_MARKER.match(expanded[indent:]) if indent < 4 and prose else None
-        section = stack[-1][0]
-        if marker:
-            item = (tuple(line for line, _ in stack), indent + marker.end(), [number, number])
-            roots.append(item)
-        else:
-            ranges = shared[section]
-            if ranges and ranges[-1][1] == number - 1 and ranges[-1][0] != section:
-                ranges[-1] = (ranges[-1][0], number)
-            else:
-                ranges.append((number, number))
-            item = None
-    # Layout is not evidence of a change. After identifying focal roots, all
-    # remaining blocks enter the same context accounting, including list roots.
-    changes = []
-    context_blocks = {heading: list(spans) for heading, spans in shared.items()}
-    for ancestry, _, (first, last) in roots:
-        if re.match(CHANGE_ENTRY, document.prose[first - 1]):
-            changes.append((ancestry, first, last))
-        else:
-            context_blocks[ancestry[-1]].append((first, last))
-    item_ranges = tuple((first, last) for _, first, last in changes)
-    peers = []
-    for heading, spans in context_blocks.items():
-        spans.sort()
-        if heading and len(spans) > 1 and not any(line.strip() for line in document.raw[heading:spans[1][0] - 1]):
-            peers.extend(((heading, spans[1][1]), *spans[2:]))
-        else:
-            peers.extend(spans)
-    peer_ranges = tuple(sorted(peers))
-    for ancestry, first, last in changes:
-        line = document.prose[first - 1]
-        unresolved = tuple(sorted(span for heading in ancestry for span in shared[heading]))
-        yield 'patch', first, first, '', [line], NarrativeSource(
-            first, document.raw[first - 1:last], document.prose[first - 1:last], '', first,
-            document=document, structured=True, unresolved=unresolved, patch_items=item_ranges,
-            patch_peers=peer_ranges)
-
-
 def release_units(chunks):
     group = ''
     fence = ''
@@ -1093,26 +943,22 @@ def release_units(chunks):
         return NarrativeSource(first, tuple(lines), tuple(lines), '', first,
                                document=documents.get(doc), structured=True)
 
-    for doc, start, end, text in chunks:
+    for doc, start, _, text in chunks:
+        require(doc in ('notes', 'changes', 'notes-document', 'changes-document'),
+                'Only monthly evidence can use narrative extraction')
         if doc.endswith('-document'):
             name = doc.removesuffix('-document')
             ranges = tuple((left, right) for kind, left, right, _ in chunks if kind == name)
-            if name == 'patch':
-                ranges = ((start, end),)
-            elif name == 'changes' and ranges:
+            if name == 'changes' and ranges:
                 ranges = ((ranges[0][0], ranges[-1][1]),)
             documents[name] = NarrativeDocument.index(text, ranges)
-            if name == 'patch':
-                yield from patch_passages(documents[name])
             continue
         document = documents.get(doc)
-        if doc == 'patch' and document is not None:
-            continue  # The full document has already been indexed across chunks.
-        if doc in ('changes', 'patch'):
+        if doc == 'changes':
             for number, line in enumerate(text.splitlines(), start):
                 if re.match(r'^#{2,4} ', line):
                     group = ''
-                elif doc == 'changes' and line.startswith('##### '):
+                elif line.startswith('##### '):
                     group = line[6:].strip()
                 if re.match(CHANGE_ENTRY, line):
                     if document and not document.prose[number - 1]:
@@ -1481,6 +1327,64 @@ def candidate_evidence(config, chunks):
     return [advice_evidence(*match) for match in candidate_matches(config, chunks)]
 
 
+@dataclass(frozen=True)
+class ExactPatchSource:
+    version: str
+    body: str
+
+    @property
+    def url(self):
+        return f'https://github.com/home-assistant/core/releases/tag/{self.version}'
+
+    def scope(self):
+        # Include every source line, even if it is not a change, carries no PR
+        # credit, or might belong to another integration. This is a reading
+        # range, not a claim about dependencies, change identity or relevance.
+        raw = self.body.removesuffix('\n').split('\n')
+        excerpt = ''
+        if len(raw) <= 12 and len(self.body.encode('utf-8')) <= 1600 and public_excerpt(raw):
+            # Keep source line boundaries so a shared reading range does not
+            # visually turn adjacent rules and changes into one statement.
+            excerpts = [public_excerpt([line]) for line in raw]
+            if all(not line.strip() or value for line, value in zip(raw, excerpts, strict=True)):
+                excerpt = '\n'.join(excerpts)
+        return {'version': self.version, 'url': self.url, 'first': 1, 'last': len(raw),
+                'excerpt': excerpt, 'coverage': 'manual' if excerpt else 'incomplete'}
+
+    def reviewed_matches(self, config):
+        identity = digest(self.body)
+        audits = REVIEWED_ACTIONS.get((self.version, 'patch', identity), ())
+        if not audits:
+            return []
+        config = as_inventory(config)
+        raw = tuple(line.removesuffix('\r') for line in self.body.split('\n'))
+        # Do not run the failed patch parser, even on an audited release. The
+        # recorded ranges come from the full-body review of these exact bytes.
+        document = NarrativeDocument(identity, raw, raw, (), ((1, len(raw)),), ())
+        domains = set(config.names) & (ROOT_HINTS | PACKAGE_HINTS) - set(config.external)
+        rows = []
+        for symbol, (left, right), (first, last), action in sorted(audits):
+            if (action != 'path-test' or symbol not in domains or last - first >= 8
+                    or not 1 <= first <= left <= right <= last <= len(raw)):
+                continue
+            focal = ('patch', left, right, '', list(raw[left - 1:right]), symbol, 'repo-hint')
+            passage = raw[first - 1:last]
+            scope = NarrativeSource(first, passage, passage, '', first, document=document, structured=True)
+            candidate = advice_evidence(focal, scope)
+            if reviewed_action(self.version, focal, scope, candidate, 'after'):
+                rows.append((focal, scope))
+        return rows
+
+
+def exact_patch_source(version, chunks):
+    bodies = [text for kind, _, _, text in chunks if kind == 'patch-document']
+    if matches(TAG, version) and not version.endswith('.0'):
+        require(len(bodies) == 1, 'Exact patch release body was not verified')
+        return ExactPatchSource(version, bodies[0])
+    require(not bodies, 'Patch release body does not match the reviewed version')
+    return None
+
+
 def is_breaking(candidate):
     doc, _, _, heading, lines, _, _ = candidate
     if doc == 'notes':
@@ -1522,7 +1426,7 @@ def reviewed_action(version, focal, governing, candidate, disposition):
     else:
         return None
     document = governing.document if governing else None
-    if document is None or focal[0] != doc or governing.unresolved or not public_excerpt(lines):
+    if document is None or focal[0] != doc or not public_excerpt(lines):
         return None
     audits = REVIEWED_ACTIONS.get((version, doc, document.identity), ())
     if (symbol, focal[1:3], (first, last), action) not in audits:
@@ -1535,31 +1439,19 @@ def reviewed_action(version, focal, governing, candidate, disposition):
         return None
     # The supported audit format covers a single full governing range. Separate
     # or unresolved linked requirements are read-only pointers, not trial authority.
-    if any((doc == 'patch' or 'reference' in entry)
+    if any('reference' in entry
            and ('first' not in entry or not first <= entry['first'] <= entry['last'] <= last)
-           for entry in document_context(governing, candidate, version)):
+           for entry in document_context(governing, candidate)):
         return None
     return action
 
 
-def reviewed_patch_dismissal(version, match, candidate):
-    focal, scope = match
-    if scope is None or scope.document is None or scope.unresolved or scope.raw != scope.prose:
-        return False
-    rows = REVIEWED_PATCH_DISMISSALS.get((version, scope.document.identity), ())
-    return ((candidate[-2], focal[1:3], candidate[1:3]) in rows
-            and not is_breaking(candidate) and not document_context(scope, candidate, version))
-
-
 def offered_dispositions(version, match, candidate):
-    options = allowed_dispositions(candidate)
     focal, scope = match
     if candidate[0] == 'patch':
-        if reviewed_action(version, focal, scope, candidate, 'after') is None:
-            options -= {'after', 'optional'}
-        if not reviewed_patch_dismissal(version, match, candidate):
-            options.discard('none')
-    if 'none' in options and any('reference' in row for row in document_context(scope, candidate, version)):
+        return {'after', 'unknown'} if reviewed_action(version, focal, scope, candidate, 'after') else {'unknown'}
+    options = allowed_dispositions(candidate)
+    if 'none' in options and any('reference' in row for row in document_context(scope, candidate)):
         options.discard('none')  # Do not dismiss a finding carrying a possible requirement.
     return options
 
@@ -1636,7 +1528,8 @@ def validate_findings(rows, candidates, options=None):
 
 
 def model_findings(generate, config, chunks, version=None):
-    matches = candidate_matches(config, chunks)
+    patch_source = exact_patch_source(version, chunks)
+    matches = patch_source.reviewed_matches(config) if patch_source else candidate_matches(config, chunks)
     candidates = [advice_evidence(*match) for match in matches]
     options = [offered_dispositions(version, match, candidate)
                for match, candidate in zip(matches, candidates, strict=True)]
@@ -1644,7 +1537,7 @@ def model_findings(generate, config, chunks, version=None):
     # sending prose the provider cannot act on.
     annotated = [{'ref': ref, 'source': DOC_NAMES[doc], 'context': heading,
                   **({'section_heading': scope.heading} if (scope := matches[ref - 1][1]) and scope.heading else {}),
-                  **({'document_context': related} if (related := document_context(matches[ref - 1][1], candidate, version))
+                  **({'document_context': related} if (related := document_context(matches[ref - 1][1], candidate))
                      else {}),
                   'lines': (['Source retained for manual review.'] + [''] * (len(lines) - 1)
                             if kind == 'citation-only-narrative' else lines),
@@ -1652,6 +1545,9 @@ def model_findings(generate, config, chunks, version=None):
                   'allowed': sorted(options[ref - 1])}
                  for ref, candidate in enumerate(candidates, 1)
                  for doc, _, _, heading, lines, symbol, kind in [candidate]]
+    offer: dict[str, object] = {'evidence': annotated}
+    if patch_source:
+        offer['manual_patch_review'] = patch_source.scope()
     schema = {
         'type': 'object', 'required': ['findings'], 'additionalProperties': False,
         'properties': {'findings': {
@@ -1675,7 +1571,8 @@ def model_findings(generate, config, chunks, version=None):
             'migration or rollback passage; the report also cites the full entry with its continuations. '
             'For ordinary narrative, cite the entire offered range. Citation-only passages use a placeholder '
             'at line 1; select unknown and use line 1 through the final array position, including blank lines. '
-            'Supplemental document_context coordinates are for reading, not row selections. '
+            'Supplemental document_context and manual_patch_review are for reading, not row selections. '
+            'Do not interpret or assign a dependency to any passage in manual_patch_review. '
             'For unresolved, citation-only or adverse narrative, select unknown, not trial advice. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
@@ -1687,7 +1584,7 @@ def model_findings(generate, config, chunks, version=None):
             'A repo hint is not a confirmed config entry; an action declaration does not expose values; '
             'a custom domain only proves the CI manifest lists it. Do not omit any ref.'
         )}]},
-        'contents': [{'role': 'user', 'parts': [{'text': json.dumps({'evidence': annotated}, ensure_ascii=False)}]}],
+        'contents': [{'role': 'user', 'parts': [{'text': json.dumps(offer, ensure_ascii=False)}]}],
         'generationConfig': {'responseMimeType': 'application/json', 'responseJsonSchema': schema,
                              'maxOutputTokens': 8192,
                              'thinkingConfig': {'thinkingLevel': 'minimal'}},
@@ -1884,7 +1781,8 @@ def render(packet, sha, config, chunks):
     require(source_digest(chunks) == packet['source_digest'], 'Release evidence changed between analysis and publication')
     config = as_inventory(config)
     tag = packet['version']
-    patch = not tag.endswith('.0')
+    patch_source = exact_patch_source(tag, chunks)
+    patch = patch_source is not None
     post, changes = paths(tag, packet['post_day'])
     release_link = f'https://github.com/home-assistant/core/releases/tag/{tag}'
     site = f'https://github.com/{SITE}/blob/{packet["site"]}'
@@ -1912,16 +1810,15 @@ def render(packet, sha, config, chunks):
                   'This is not an exhaustive compatibility review or upgrade approval. Read the complete official notes.'])
     if patch:
         lines.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
-        lines.append('Screening starts from PR-linked change entries. Cited peer passages can name a changed path '
-                     'or flag uncertain scope; separate entries and sections are not exhaustively checked for dependencies. '
-                     'An unaudited match is not counted as no action.')
+        lines.append('Only separately reviewed changes with checked-in evidence get a household recommendation. '
+                     'Everything else remains in the manual review range below.')
     else:
         lines.append('Findings use the initial monthly release sections, not later patch sections.')
         lines.append('Highlights without an attributable change statement were not assessed for applicability. '
                      f'They remain for [manual review in the complete official notes]({urls["notes"]}).')
     lines.append('Item-specific trials require reviewed evidence from the complete source for this exact version. '
                  'Related passages are pointers, not a complete list of eligibility rules.')
-    matches = candidate_matches(config, chunks)
+    matches = patch_source.reviewed_matches(config) if patch_source else candidate_matches(config, chunks)
     candidates = [advice_evidence(*match) for match in matches]
     options = [offered_dispositions(tag, match, candidate)
                for match, candidate in zip(matches, candidates, strict=True)]
@@ -1930,17 +1827,16 @@ def render(packet, sha, config, chunks):
     unmatched = []
     none = 0
     for ref, disposition, first, last in findings:
+        if patch and not integer(ref, len(candidates)):
+            continue  # Even a bypassed row validator cannot select the manual range.
         # Reapply the source policy at final dispatch, not just in the offer.
         focal, governing = matches[ref - 1]
         candidate = advice_evidence(focal, governing)
         if disposition not in options[ref - 1]:
             disposition = 'unknown'
-        if (patch and disposition == 'unknown' and candidate[-1] == 'action'
-                and is_breaking(candidate) and not document_context(governing, candidate, tag)
-                and governing and governing.raw == governing.prose):
-            # An explicit breaking change and exact checked-in action justify a
-            # manual check before upgrade, not dismissing it or trying it.
-            disposition = 'before'
+        if patch and reviewed_action(tag, focal, governing, candidate, 'after'):
+            # This conditional check comes from exact-source proof, not Gemini.
+            disposition = 'after'
         if disposition != 'none':
             first, last = 1, len(candidate[4])  # Decisions and advice use the full offered passage.
         rf_effect = (None if candidate[-1] in ('unresolved-narrative', 'citation-only-narrative')
@@ -1960,8 +1856,6 @@ def render(packet, sha, config, chunks):
         if panel_title(heading):
             first, last = 1, len(source)  # A short model selection must not remove conditions or exceptions.
         excerpt = '' if kind == 'citation-only-narrative' else public_excerpt(source[first - 1:last])
-        if doc == 'patch' and governing and governing.raw != governing.prose:
-            excerpt = ''  # Cite the range, but do not quote an incomplete governing passage.
         if not excerpt:
             disposition = 'unknown'
             if rf_effect:
@@ -1974,35 +1868,20 @@ def render(packet, sha, config, chunks):
         if doc == 'patch':
             reference += f' (release body L{start + first - 1}–L{start + last - 1})'
         supplemental = []
-        for context in document_context(governing, candidate, tag):
+        for context in document_context(governing, candidate):
             if 'more' in context:
                 supplemental.append(f'{context["more"]} more same-subject sections in the [pinned post]({urls[doc]}).')
                 continue
             original = public_excerpt([context.get('reference', '')]) or 'Source reference'
             if 'first' not in context:
-                pointer = 'cited source'
-                if 'origin_first' in context:
-                    left, right = context['origin_first'], context['origin_last']
-                    pointer = f'[reference in the exact patch body (L{left}–L{right})]({urls[doc]})'
-                supplemental.append(f'Original reference “{original}” (target not verified; see the {pointer}).')
+                supplemental.append(f'Original reference “{original}” (target not verified; see the cited source).')
                 continue
             link_label = 'Linked passage' if 'reference' in context else 'Possible related passage'
-            if doc == 'patch':
-                target = urls[doc]
-                if 'anchor' in context:
-                    target += '#' + urllib.parse.quote(context['anchor'], safe='-')
-                if context.get('unresolved'):
-                    link_label = 'Scope not established; possible governing passage'
-                elif context.get('patch_peer'):
-                    link_label = 'Passage naming this changed path'
-                link_label += f' (release body L{context["first"]}–L{context["last"]})'
-            else:
-                target = f'{urls[doc]}#L{context["first"]}-L{context["last"]}'
+            target = f'{urls[doc]}#L{context["first"]}-L{context["last"]}'
             detail = f' “{context["excerpt"]}”' if context['excerpt'] else ' (read the full cited range)'
             supplemental.append(f'[{link_label}]({target}){detail}.')
         label = 'Public source excerpt' if excerpt else 'Read the cited source; no safe short excerpt was available'
-        if doc == 'patch' and not excerpt and (claim := public_excerpt(focal[4])):
-            label = f'Change summary from source: “{claim}”. Read the full cited range for governing context'
+
         if governing is not None and governing.heading and not governing.audited:
             if section_heading := public_excerpt([governing.heading]):
                 label = f'Section: [“{section_heading}”]({urls[doc]}#L{governing.heading_line}). {label}'
@@ -2041,9 +1920,26 @@ def render(packet, sha, config, chunks):
     for disposition, rows in grouped.items():
         if rows:
             lines.extend(['', f'### {DISPOSITIONS[disposition]}', '', *rows])
-    lines.extend(['', f'### {DISPOSITIONS["none"]}', '',
-                  f'No action indicated for {none} of {len(candidates)} screened candidates. '
-                  'This does not establish compatibility or prove that an unlisted integration is absent.'])
+    if patch_source:
+        scope = patch_source.scope()
+        lines.extend(['', '### Manual review — unresolved patch applicability', '',
+                      f'[Official Core {tag} patch notes]({scope["url"]}) '
+                      f'(release body L{scope["first"]}–L{scope["last"]}).',
+                      'Manual review: applicability and any governing conditions are not established for '
+                      'the changes without a separate recommendation. Check which affected paths are in use '
+                      'and read the exact notes for any access, setup, or compatibility limits. '
+                      'No trial recommended for those changes; the citation does not assign a rule to any path.'])
+        if scope['excerpt']:
+            lines.extend(['', 'Sanitised source text; use the original notes for links and formatting.', '',
+                          *(f'> L{number}: {line}  ' if line else '>'
+                            for number, line in enumerate(scope['excerpt'].split('\n'), 1))])
+        else:
+            lines.extend(['', 'Incomplete coverage: the full passage cannot be quoted safely within the brief. '
+                                'Read the cited release-body range; it is not an all-clear.'])
+    else:
+        lines.extend(['', f'### {DISPOSITIONS["none"]}', '',
+                      f'No action indicated for {none} of {len(candidates)} screened candidates. '
+                      'This does not establish compatibility or prove that an unlisted integration is absent.'])
     lines.extend(['', '## Not verified', '', 'Live Core version, UI/config-entry state, HACS installations, '
                   'device/entity availability, migrations, and runtime behaviour were not checked. '
                   'Check these manually and confirm backups and rollback before upgrading. No deployment was performed.'])
