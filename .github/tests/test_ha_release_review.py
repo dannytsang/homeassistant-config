@@ -672,6 +672,38 @@ class UpgradeBrief(unittest.TestCase):
             self.assertIn(expected, item)
         self.assertNotIn('confirmed incompatible', item)
 
+    def test_http_renders_mqtt_call_site_checks_with_migration_or_rollback_caution(self):
+        for disposition, signal, caution in (
+            ('migration', 'For retained topics, replace an empty payload with a nonempty payload.',
+             'Read the cited migration and prerequisites; no migration trial is recommended.'),
+            ('rollback', 'A downgrade cannot be assumed to reverse the change.',
+             'Check that a pre-upgrade backup exists; do not assume a version downgrade alone will reverse the change.'),
+        ):
+            notes = NOTES.replace('Existing calls with a nonempty payload are unaffected.',
+                                  f'Existing calls with a nonempty payload are unaffected. {signal}')
+
+            def respond(request, *, timeout):
+                payload = json.loads(request.data)
+                choices = [[item['ref'], disposition if item['symbol'] == 'mqtt.publish' else 'unknown']
+                           for item in reversed(prompt(payload))]
+                return fixed_http(json.dumps(selected_reply(payload, choices)).encode())
+
+            with self.subTest(disposition=disposition):
+                with patch.object(r.OPENER, 'open', side_effect=respond) as opener:
+                    packet, chunks = analyse(provider=r.gemini('fixture-key'),
+                                             raw=lambda path: notes if '/_posts/' in path else LOG)
+                opener.assert_called_once()
+                _, body = r.render(packet, SHA, CONF, chunks)
+                item = body.split('- **`mqtt.publish`**', 1)[1].split('\n-', 1)[0]
+                for expected in ('#L8-L9', 'retained messages with an empty payload',
+                                 'Literal `mqtt.publish` action references in checked-in YAML', 'owntracks.yaml#L12',
+                                 'Check `retain` and `payload` at those call sites',
+                                 'No runtime use or values were verified.', caution):
+                    self.assertIn(expected, item)
+                self.assertNotIn('confirmed incompatible', item)
+                if disposition == 'rollback':
+                    self.assertIn('No rehearsal recommended.', item)
+
     def test_http_rejects_wrong_finding_or_disposition(self):
         def run(generate):
             with patch.object(r.OPENER, 'open', side_effect=generate) as opener:

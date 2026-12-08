@@ -1795,22 +1795,25 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         else:
             check = 'Check whether the cited behavior and any requirements match your setup.'
         return where + check + ' No trial recommended for this item; live use was not verified.'
-    if disposition in MIGRATION_SIGNALS:
-        where = f'Repository references: {pointer}. ' if pointer else ''
-        verify = ('No live match was verified. Determine if the documented condition applies before upgrading. ')
-        if disposition == 'rollback':
-            return (where + verify + 'Check that a pre-upgrade backup exists; '
-                    'do not assume a version downgrade alone will reverse the change. No rehearsal recommended.')
-        return where + verify + 'Read the cited migration and prerequisites; no migration trial is recommended.'
+    caution = None
+    if disposition == 'rollback':
+        caution = ('Check that a pre-upgrade backup exists; '
+                   'do not assume a version downgrade alone will reverse the change. No rehearsal recommended.')
+    elif disposition == 'migration':
+        caution = 'Read the cited migration and prerequisites; no migration trial is recommended.'
     if kind == 'action':
         fields = [field for field in ACTION_FIELDS[symbol] if mentions(field, excerpt)]
         if symbol == 'mqtt.publish' and 'retained' in excerpt.lower() and 'retain' not in fields:
             fields.insert(0, 'retain')
         target = ' and '.join(f'`{field}`' for field in fields) or 'the effective inputs'
-        return (f'Literal `{symbol}` action references in checked-in YAML: {pointer}. '
-                f'Check {target} at those call sites against the cited condition before upgrading. '
-                'If that condition cannot occur, no repository edit is indicated by this item. '
-                'No runtime use or values were verified. No trial recommended.')
+        verify = (f'Literal `{symbol}` action references in checked-in YAML: {pointer}. '
+                  f'Check {target} at those call sites against the cited condition before upgrading. '
+                  'If that condition cannot occur, no repository edit is indicated by this item. '
+                  'No runtime use or values were verified. ')
+        return verify + (caution or 'No trial recommended.')
+    if caution:
+        where = f'Repository references: {pointer}. ' if pointer else ''
+        return where + 'No live match was verified. Determine if the documented condition applies before upgrading. ' + caution
     if kind == 'unverified-action':
         return ('No matching allowlisted declaration was verified in the scanned package YAML. Check UI-managed '
                 'scripts and automations for the exact action before deciding whether the change applies.')
