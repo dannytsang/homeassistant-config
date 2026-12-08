@@ -853,7 +853,7 @@ def reviewed_narrative(candidate: Candidate, governing: NarrativeSource | None) 
 
 
 def patch_peer_context(source, first, symbol):
-    """Relate separately owned prose to changed paths, not to domain aliases alone."""
+    """Account for non-change blocks independently of their Markdown role."""
     doc = source.document
 
     def words(text):
@@ -863,8 +863,6 @@ def patch_peer_context(source, first, symbol):
         return f' {phrase} ' in f' {text} '
 
     subject = words(symbol)
-    if not subject:
-        return
     paths = {}
     for left, _ in source.patch_items:
         # Only the change statement supplies its path, not a PR credit, a
@@ -873,18 +871,33 @@ def patch_peer_context(source, first, symbol):
         path = re.search(rf'(?<!\w){re.escape(subject)} (\w+(?: \w+)*)$', words(statement))
         if path:
             paths[left] = path[0]
+    headings = {line for line, _, _ in doc.headings}
+    other_terms = (ROOT_HINTS | PACKAGE_HINTS | EXTERNAL_HINTS) - AMBIGUOUS - {symbol}
     for left, right in source.patch_peers:
-        if any(a <= left <= b or left <= a <= right for a, b in source.unresolved):
+        if any(a <= right <= b for a, b in source.unresolved):
             continue  # Enclosing scope was already accounted for separately.
         text = without_link_targets(' '.join(doc.prose[left - 1:right]))
         terms = words(text)
-        if not contains(terms, subject) and not subject_matches(symbol, text):
-            continue
         named = {root for root, path in paths.items() if contains(terms, path)}
-        if not named or first in named:
-            # A domain mention alone, or a paragraph naming multiple changed
-            # paths, is not enough to assign a requirement to any one path.
-            yield left, right, named != {first}
+        body = [line for number, line in enumerate(doc.raw[left - 1:right], left)
+                if line.strip() and number not in headings]
+        other_subjects = {other for other in other_terms if subject_matches(other, text)}
+        lead = words(LIST_MARKER.sub('', body[0], count=1)) if len(body) == 1 else ''
+        leading_subject = any(lead.startswith(words(term) + ' ')
+                              for other in other_subjects for term in (other, *ALIASES.get(other, ())))
+        # Exclude a short, independently named sibling. A different subject in
+        # a longer or mixed passage is not proof that its other lines are unrelated.
+        separate = leading_subject and len(other_subjects) == 1 and not subject_matches(symbol, text)
+        if (len(body) == 1 and named and first not in named) or (not named and separate):
+            yield left, right, 'separate'
+        elif named == {first} and not other_subjects:
+            yield left, right, 'named'
+        elif other_subjects or (named and first not in named):
+            yield left, right, 'mixed'
+        else:
+            # Unnamed and shared scope are both a reason to cite and defer,
+            # not grounds to discard a range or impute an eligibility rule.
+            yield left, right, 'uncertain'
 
 
 def release_fragment(destination, patch_url):
@@ -912,7 +925,7 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate, ve
                      zip(document.raw[left - 1:right], lines, strict=True))
         excerpt = public_excerpt(lines) if len(lines) <= 8 and not masked and not citation_only else ''
         rows.append(dict(kind, first=left, last=right, excerpt=excerpt))
-        if unresolved:
+        if unresolved or (doc == 'patch' and not excerpt):
             rows[-1]['unresolved'] = True
         linked_ranges.add((left, right))
 
@@ -921,8 +934,10 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate, ve
 
     # Resolve only uniquely indexed same-document heading references. Preserve
     # unresolved anchors as text; inference from an absent link is never positive proof.
-    peers = tuple(patch_peer_context(governing, first, symbol)) if doc == 'patch' else ()
-    uncertain_peers = {(a, b) for a, b, uncertain in peers if uncertain}
+    peer_roles = tuple(patch_peer_context(governing, first, symbol)) if doc == 'patch' else ()
+    peers = [(a, b, role) for a, b, role in peer_roles if role != 'separate']
+    uncertain_peers = {(a, b) for a, b, role in peers if role != 'named'}
+    pointer_only_peers = [(a, b) for a, b, role in peer_roles if role in ('mixed', 'separate')]
     spans = ((first, last), *governing.unresolved, *((a, b) for a, b, _ in peers))
     links = (r'(?<!!)\[([^\]\n]+)\](?:\(<?([^\s)>]+)>?(?:[ \t]+"[^"\n]*")?\)'
              r'|\[([^\]\n]*)\])?')
@@ -964,16 +979,17 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate, ve
             # A section link does not make every change under that heading a
             # condition of this item. Keep the exact pointer, not the mixed quote.
             mixed_items = any(a <= right and b >= left and not first <= a <= b <= last
-                              for a, b in governing.patch_items)
+                              for a, b in (*governing.patch_items, *pointer_only_peers))
             uncertain = ((origin_first, origin_last) in uncertain_peers
                          or any(a <= right and left <= b for a, b in uncertain_peers))
             add(left, right, lines, citation_only=mixed_items, unresolved=mixed_items or uncertain,
                 reference=reference, anchor=target)
         else:
             rows.append(unresolved_reference)
-    for left, right, unresolved in peers:
+    for left, right, role in peers:
         if (left, right) not in linked_ranges:
-            add(left, right, document.prose[left - 1:right], unresolved=unresolved, patch_peer=True)
+            add(left, right, document.prose[left - 1:right], citation_only=role == 'mixed',
+                unresolved=role != 'named', patch_peer=True)
     require(len(rows) <= 16, 'Narrative reference budget exceeded; no partial review was published')
     if governing.structured or allowed_dispositions(candidate) != {'unknown'}:
         return rows
@@ -1040,24 +1056,31 @@ def patch_passages(document):
             else:
                 ranges.append((number, number))
             item = None
-    item_ranges = tuple(tuple(span) for _, _, span in roots)
-    # Index peer prose independently of PR screening. Attach its heading to
-    # the first paragraph only when the intervening lines are blank.
+    # Layout is not evidence of a change. After identifying focal roots, all
+    # remaining blocks enter the same context accounting, including list roots.
+    changes = []
+    context_blocks = {heading: list(spans) for heading, spans in shared.items()}
+    for ancestry, _, (first, last) in roots:
+        if re.match(CHANGE_ENTRY, document.prose[first - 1]):
+            changes.append((ancestry, first, last))
+        else:
+            context_blocks[ancestry[-1]].append((first, last))
+    item_ranges = tuple((first, last) for _, first, last in changes)
     peers = []
-    for heading, spans in shared.items():
+    for heading, spans in context_blocks.items():
+        spans.sort()
         if heading and len(spans) > 1 and not any(line.strip() for line in document.raw[heading:spans[1][0] - 1]):
             peers.extend(((heading, spans[1][1]), *spans[2:]))
         else:
             peers.extend(spans)
-    peer_ranges = tuple(peers)
-    for ancestry, _, (first, last) in roots:
+    peer_ranges = tuple(sorted(peers))
+    for ancestry, first, last in changes:
         line = document.prose[first - 1]
-        if re.match(CHANGE_ENTRY, line):
-            unresolved = tuple(sorted(span for heading in ancestry for span in shared[heading]))
-            yield 'patch', first, first, '', [line], NarrativeSource(
-                first, document.raw[first - 1:last], document.prose[first - 1:last], '', first,
-                document=document, structured=True, unresolved=unresolved, patch_items=item_ranges,
-                patch_peers=peer_ranges)
+        unresolved = tuple(sorted(span for heading in ancestry for span in shared[heading]))
+        yield 'patch', first, first, '', [line], NarrativeSource(
+            first, document.raw[first - 1:last], document.prose[first - 1:last], '', first,
+            document=document, structured=True, unresolved=unresolved, patch_items=item_ranges,
+            patch_peers=peer_ranges)
 
 
 def release_units(chunks):

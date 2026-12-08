@@ -210,13 +210,15 @@ class UpgradeBrief(unittest.TestCase):
 
     def test_patch_authority_denies_linked_or_changed_evidence_at_final_output(self):
         change = '- Repair MQTT discovery reconnect ([#123458])'
-        independent = change + '\n\n## Receiver rules\nGeneral documentation.\n'
+        unassigned = change + '\n\n## Receiver rules\nGeneral documentation.\n'
+        independent = change + '\n\n## Other integrations\nZigbee pairing requires a hub.\n'
         rule = 'Only administrators may enable the new receiver.'
         linked = change.replace(' ([#', ', subject to the [receiver rules](#receiver-rules) ([#')
         reference = linked.replace('](#receiver-rules)', '][rules]')
         target = f'\n\n## Receiver rules\n{rule}\n'
         config = r.Inventory(['mqtt'], {'mqtt.publish': [('packages/integrations/owntracks.yaml', 12)]})
-        proof = {(PATCH, 'patch', r.digest(independent)): {('mqtt', (1, 1), (1, 1), 'path-test')}}
+        proof = {(PATCH, 'patch', r.digest(body)): {('mqtt', (1, 1), (1, 1), 'path-test')}
+                 for body in (independent, unassigned)}
         cases = (
             ('inline', linked + target, True, False),
             ('reference', reference + target + '\n[rules]: #receiver-rules\n', True, False),
@@ -228,6 +230,7 @@ class UpgradeBrief(unittest.TestCase):
             ('duplicate definition', reference + target + '\n[rules]: #receiver-rules\n[rules]: #other\n', False, False),
             ('wrapped reference', change + '\n  Limited by [receiver rules](#receiver-rules).' + target, True, False),
             ('changed away from the bullet', change + target, False, False),
+            ('audited but unassigned', unassigned, False, False),
             ('independent', independent, False, True),
         )
         for name, notes, resolved, permitted in cases:
@@ -251,6 +254,8 @@ class UpgradeBrief(unittest.TestCase):
                 self.assertIn('/releases/tag/2026.12.1)', report)
                 self.assertEqual('after' in offers[0]['allowed'], permitted)
                 self.assertEqual('test that same path' in report, permitted)
+                if name == 'audited but unassigned':
+                    self.assertIn('Scope not established; possible governing passage (release body L3–L4)', report)
                 if permitted:
                     self.assertIn('owntracks.yaml#L12', report)
                     self.assertIn('These do not establish use of the affected path', report)
@@ -411,19 +416,22 @@ class UpgradeBrief(unittest.TestCase):
 
     def test_exact_patch_peer_rules_distinguish_two_paths_in_the_same_integration(self):
         base = f'https://github.com/home-assistant/core/releases/tag/{PATCH}'
-        for link, duplicate, resolves in (
+        variants = (
             ('', False, False), ('#receiver-rules', False, True),
             (base + '#receiver-rules', False, True), (base + '#missing', False, False),
             (base + '#receiver-rules', True, False),
             (base.rsplit('.', 1)[0] + '.2#receiver-rules', False, False),
             (base.replace('/core/', '/frontend/') + '#receiver-rules', False, False),
             ('https://example.invalid' + base.split('github.com')[1] + '#receiver-rules', False, False),
+        )
+        for marker, (link, duplicate, resolves) in (
+            (marker, variant) for marker in ('', '- ', '1. ') for variant in variants
         ):
-            with self.subTest(link=link, duplicate=duplicate):
+            with self.subTest(marker=marker, link=link, duplicate=duplicate):
                 pointer = f', subject to the [receiver rules]({link})' if link else ''
                 notes = (f'## Repairs\n- Repair MQTT discovery reconnect{pointer} ([#123458])\n'
                          '- Repair MQTT retained-message decoding ([#123459])\n'
-                         '## Receiver rules\nOnly administrators may use the repaired MQTT discovery reconnect path.\n'
+                         f'## Receiver rules\n{marker}Only administrators may use the repaired MQTT discovery reconnect path.\n'
                          '## Other conditions\nSome repaired MQTT operations require a supervised session.\n'
                          '## Zigbee\nZigbee pairing requires a hub.\n'
                          + ('## Receiver rules\n' if duplicate else ''))
@@ -451,7 +459,9 @@ class UpgradeBrief(unittest.TestCase):
                     uncertain, = uncertain_rows
                     self.assertEqual((uncertain['last'], uncertain['unresolved']), (7, True))
                     self.assertIn('supervised session', uncertain['excerpt'])
-                direct, = [row for row in reconnect['document_context'] if row.get('first') == 4]
+                direct_rows = [row for row in reconnect['document_context'] if row.get('first') == 4]
+                self.assertEqual(len(direct_rows), 1, 'Reconnect needs a separately cited access rule')
+                direct, = direct_rows
                 self.assertEqual(direct['last'], 5)
                 self.assertEqual(direct.get('anchor'), 'receiver-rules' if resolves else None)
                 self.assertIn('Only administrators', direct['excerpt'])
@@ -476,6 +486,33 @@ class UpgradeBrief(unittest.TestCase):
                     with patch.object(r, 'validate_findings', return_value=[[1, disposition, *bounds],
                                                                           [2, disposition, *bounds]]):
                         self.assertEqual(report, r.render(packet, SHA, inventory, chunks)[1])
+
+    def test_exact_patch_peer_material_without_an_attributable_subject_is_cited(self):
+        for marker in ('', '- '):
+            with self.subTest(marker=marker):
+                notes = ('- Repair MQTT discovery reconnect ([#123458])\n'
+                         '## Conditions\n'
+                         f'{marker}Only provisioned accounts can use it.\n')
+
+                def api(path):
+                    data = public_api(path)
+                    return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
+
+                def provider(payload):
+                    offer, = prompt(payload)
+                    scopes = offer.get('document_context', [])
+                    self.assertEqual([(s['first'], s['last'], s['unresolved']) for s in scopes], [(2, 3, True)])
+                    self.assertIn('Only provisioned accounts', scopes[0]['excerpt'])
+                    return reply([[offer['ref'], 'unknown', 1, 1]])
+
+                inventory = r.Inventory(['mqtt'])
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(api, source, generate, SHA, PATCH, inventory)
+                generate.assert_called_once()
+                brief = r.render(packet, SHA, inventory, chunks)[1]
+                self.assertIn('Scope not established; possible governing passage (release body L2–L3)', brief)
+                self.assertIn('Only provisioned accounts', brief)
+                self.assertIn('No trial recommended', brief)
 
     def test_exact_patch_context_budget_does_not_drop_governing_ranges(self):
         change = '- Repair MQTT discovery reconnect ([#123458])'
