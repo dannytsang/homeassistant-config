@@ -694,21 +694,73 @@ script sample:
         self.assertEqual([item[-2] for item in r.candidate_evidence(cfg, [('notes', 1, 4, text)])],
                          ['recorder', 'supervisor'])
 
-    def test_exact_patch_keeps_unaudited_breaking_action_in_manual_review(self):
-        def api(path):
-            data = public_api(path)
-            if path.endswith('/' + PATCH):
-                return {**data, 'body': '- Breaking change: `mqtt.publish` no longer accepts empty retained payloads ([#123458])'}
-            return data
-        def provider(payload):
-            return reply([dismiss_if_allowed(row) for row in prompt(payload)])
-        packet, chunks = r.analyse(api, source, provider, SHA, PATCH, CONF)
-        body = r.render(packet, SHA, CONF, chunks)[1]
-        self.assertIn('Manual review', body)
-        self.assertIn('empty retained payloads', body)
-        self.assertIn('/releases/tag/' + PATCH, body)
-        self.assertIn('release body L1–L1', body)
-        self.assertNotIn('No action indicated', body)
+    def test_exact_patch_precheck_requires_complete_statement_and_literal_call(self):
+        statement = '- Breaking: `mqtt.publish` no longer accepts empty retained payloads'
+        change = statement + ' ([#123458])'
+        unseen = '* Breaking change: `mqtt.publish` now rejects nonempty `payload` values.\r\n'
+        cases = (
+            (change, CONF, ['retain', 'payload']),
+            (unseen, CONF, ['payload']),
+            (change, r.Inventory(['mqtt']), []),
+            (change, r.Inventory(['mqtt'], {'mqtt': [('configuration.yaml', 1)]}), []),
+            (change + '\n\n## Receiver rules\nOnly some receivers are subject to this change.', CONF, []),
+            (statement + ' for certain receivers ([#123458])', CONF, []),
+            (statement + ' unless the sender is an administrator.', CONF, []),
+            (statement + '; eligible senders still may.', CONF, []),
+            (statement + ' or requests to `mqtt.subscribe`.', CONF, []),
+            (statement + ' [see receiver rules](#receiver-rules)', CONF, []),
+            (statement + ' ([#123458](https://github.com/home-assistant/core/pull/123458))', CONF, []),
+            (change + '\n[#123458]: #receiver-rules', CONF, []),
+            (change + '\n- Update translations ([#123459])', CONF, []),
+            ('<!-- ' + change + ' -->', CONF, []),
+            ('- Breaking: `mqtt.publish` no longer accepts empty `unrecognised` values.', CONF, []),
+        )
+        for text, config, fields in cases:
+            with self.subTest(text=text, fields=fields):
+                def api(path):
+                    data = public_api(path)
+                    return {**data, 'body': text} if path.endswith('/' + PATCH) else data
+
+                seen = []
+                def provider(payload):
+                    offer = json.loads(payload['contents'][0]['parts'][0]['text'])
+                    seen.append(offer)
+                    return reply([dismiss_if_allowed(row) for row in offer['evidence']])
+
+                packet, chunks = r.analyse(api, source, provider, SHA, PATCH, config)
+                offer, = seen
+                report = r.render(packet, SHA, config, chunks)[1]
+                self.assertIn('Manual review — unresolved patch applicability', report)
+                self.assertIn('/releases/tag/' + PATCH, report)
+                self.assertIn(f'release body L1–L{len(text.splitlines())}', report)
+                self.assertNotIn('No action indicated', report)
+                self.assertNotIn('test that same path', report)
+                if not fields:
+                    self.assertEqual(offer['evidence'], [])
+                    self.assertNotIn('### Check before upgrading', report)
+                    continue
+
+                self.assertEqual(len(offer['evidence']), 1, 'Complete action condition and literal call disappeared')
+                item, = offer['evidence']
+                self.assertEqual(item['lines'], text.splitlines())
+                self.assertEqual(item['fields_to_check'], fields)
+                self.assertEqual(item['allowed'], ['unknown'])
+                self.assertNotIn('owntracks', json.dumps(offer))
+                before = report.split('### Check before upgrading', 1)[1].split('\n### ', 1)[0]
+                self.assertIn('“' + r.public_excerpt(text.splitlines()) + '”', before)
+                self.assertIn('packages/integrations/owntracks.yaml#L12', before)
+                self.assertIn('Inspect ' + ' and '.join(f'`{field}`' for field in fields), before)
+                self.assertIn('No runtime use or values were verified; no trial recommended.', before)
+                for forced in ([1, 'none', 0, 0], [1, 'after', 1, 1]):
+                    with self.assertRaisesRegex(r.Closed, 'disposition is not allowed'):
+                        r.render({**packet, 'findings': [forced]}, SHA, config, chunks)
+                    with patch.object(r, 'validate_findings', return_value=[forced]):
+                        self.assertEqual(r.render(packet, SHA, config, chunks)[1], report)
+                with self.assertRaisesRegex(r.Closed, 'reference is out of range'):
+                    r.render(packet, SHA, r.Inventory(['mqtt']), chunks)
+                mutated = [('patch-document', 1, 2, text.rstrip() + '\nA separate qualification applies.')]
+                with self.assertRaisesRegex(r.Closed, 'Release evidence changed'):
+                    r.render(packet, SHA, config, mutated)
 
     def test_unrelated_line_cannot_support_mqtt_in_a_mixed_notes_section(self):
         for separator in ('\n', '\n\n'):

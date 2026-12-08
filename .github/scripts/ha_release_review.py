@@ -1327,6 +1327,28 @@ def candidate_evidence(config, chunks):
     return [advice_evidence(*match) for match in candidate_matches(config, chunks)]
 
 
+# A check for a changed input contract, not a general breaking-change parser.
+# Match the original body in full. No free-text argument, clause, or link target
+# is permitted; only the bullet, punctuation, PR credit and final line ending
+# can occur outside the closed statement. Unknown forms stay in manual review.
+PATCH_INPUT_REJECTION = re.compile(
+    r'[-*] Breaking(?: change)?: `(?P<symbol>[a-z_]+\.[a-z_]+)` '
+    r'(?:no longer accepts|now rejects) (?:empty|nonempty) '
+    r'(?:(?P<retained>retained )?payloads?|`(?P<field>[a-z_]+)` values)'
+    r'\.?(?: \(\[#[1-9][0-9]{0,8}\]\))?(?:\r?\n)?'
+)
+
+
+@dataclass(frozen=True)
+class PatchInputCheck:
+    symbol: str
+    line: str
+    fields: tuple[str, ...]
+
+    def candidate(self) -> Candidate:
+        return 'patch', 1, 1, '', [self.line], self.symbol, 'patch-input-check'
+
+
 @dataclass(frozen=True)
 class ExactPatchSource:
     version: str
@@ -1375,6 +1397,17 @@ class ExactPatchSource:
                 rows.append((focal, scope))
         return rows
 
+    def input_check(self, config) -> PatchInputCheck | None:
+        if len(self.body) > 256 or not (statement := PATCH_INPUT_REJECTION.fullmatch(self.body)):
+            return None
+        symbol = statement['symbol']
+        fields = (statement['field'] or 'payload',)
+        if statement['retained']:
+            fields = ('retain', *fields)
+        if not set(fields) <= set(ACTION_FIELDS.get(symbol, ())) or not as_inventory(config).facts.get(symbol):
+            return None
+        return PatchInputCheck(symbol, self.body.splitlines()[0], fields)
+
 
 def exact_patch_source(version, chunks):
     bodies = [text for kind, _, _, text in chunks if kind == 'patch-document']
@@ -1395,7 +1428,7 @@ def is_breaking(candidate):
 
 def allowed_dispositions(candidate):
     kind = candidate[-1]
-    if kind in ('unresolved-narrative', 'citation-only-narrative', 'adverse-narrative'):
+    if kind in ('unresolved-narrative', 'citation-only-narrative', 'adverse-narrative', 'patch-input-check'):
         return {'unknown'}
     if kind == 'feature':
         return {'optional', 'none', 'unknown'}
@@ -1530,6 +1563,9 @@ def validate_findings(rows, candidates, options=None):
 def model_findings(generate, config, chunks, version=None):
     patch_source = exact_patch_source(version, chunks)
     matches = patch_source.reviewed_matches(config) if patch_source else candidate_matches(config, chunks)
+    input_check = patch_source.input_check(config) if patch_source else None
+    if input_check:
+        matches.append((input_check.candidate(), None))
     candidates = [advice_evidence(*match) for match in matches]
     options = [offered_dispositions(version, match, candidate)
                for match, candidate in zip(matches, candidates, strict=True)]
@@ -1541,7 +1577,9 @@ def model_findings(generate, config, chunks, version=None):
                      else {}),
                   'lines': (['Source retained for manual review.'] + [''] * (len(lines) - 1)
                             if kind == 'citation-only-narrative' else lines),
-                  'symbol': symbol, 'evidence_kind': kind, 'fields_to_check': ACTION_FIELDS.get(symbol, ()),
+                  'symbol': symbol, 'evidence_kind': kind,
+                  'fields_to_check': (input_check.fields if input_check and kind == 'patch-input-check'
+                                      else ACTION_FIELDS.get(symbol, ())),
                   'allowed': sorted(options[ref - 1])}
                  for ref, candidate in enumerate(candidates, 1)
                  for doc, _, _, heading, lines, symbol, kind in [candidate]]
@@ -1573,6 +1611,7 @@ def model_findings(generate, config, chunks, version=None):
             'at line 1; select unknown and use line 1 through the final array position, including blank lines. '
             'Supplemental document_context and manual_patch_review are for reading, not row selections. '
             'Do not interpret or assign a dependency to any passage in manual_patch_review. '
+            'For patch-input-check select unknown; repository inspection is determined separately. '
             'For unresolved, citation-only or adverse narrative, select unknown, not trial advice. '
             'Choose only a listed disposition: before for genuinely documented incompatibility worth checking '
             'before upgrading, migration if the excerpt shows a specific migration or replacement, rollback '
@@ -1674,6 +1713,15 @@ def esphome_rf_effect(candidate):
     return 'uncertain'
 
 
+def repo_pointers(base, facts):
+    links = [f'[{path}:{line}]({base}/{path}#L{line})' if line else f'[CI manifest]({base}/{path})'
+             for path, line in facts]
+    pointer = ', '.join(links[:5])
+    if len(links) > 5:
+        pointer += f' and {len(links) - 5} more checked-in matches'
+    return pointer
+
+
 def recommendation(symbol, kind, disposition, base, config, excerpt, audience='', rf_effect=None,
                    *, action=None):
     facts = config.facts.get(symbol, ())
@@ -1684,11 +1732,7 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
         facts = sorted({fact for name, refs in config.facts.items() if name.startswith(symbol + '.')
                         for fact in refs})
         action_hint = bool(facts)
-    links = [f'[{path}:{line}]({base}/{path}#L{line})' if line else f'[CI manifest]({base}/{path})'
-             for path, line in facts]
-    pointer = ', '.join(links[:5])
-    if len(links) > 5:
-        pointer += f' and {len(links) - 5} more checked-in matches'
+    pointer = repo_pointers(base, facts)
     if kind in ('unresolved-narrative', 'citation-only-narrative') or not excerpt:
         where = f'Repository references: {pointer}. ' if pointer else ''
         return (where + 'Complete eligibility or the supporting wording could not be verified. '
@@ -1810,8 +1854,8 @@ def render(packet, sha, config, chunks):
                   'This is not an exhaustive compatibility review or upgrade approval. Read the complete official notes.'])
     if patch:
         lines.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
-        lines.append('Only separately reviewed changes with checked-in evidence get a household recommendation. '
-                     'Everything else remains in the manual review range below.')
+        lines.append('Only separately reviewed changes or complete input conditions with literal checked-in calls '
+                     'get a household recommendation. Everything else remains in the manual review range below.')
     else:
         lines.append('Findings use the initial monthly release sections, not later patch sections.')
         lines.append('Highlights without an attributable change statement were not assessed for applicability. '
@@ -1819,11 +1863,26 @@ def render(packet, sha, config, chunks):
     lines.append('Item-specific trials require reviewed evidence from the complete source for this exact version. '
                  'Related passages are pointers, not a complete list of eligibility rules.')
     matches = patch_source.reviewed_matches(config) if patch_source else candidate_matches(config, chunks)
+    input_check = patch_source.input_check(config) if patch_source else None
+    if input_check:
+        matches.append((input_check.candidate(), None))
     candidates = [advice_evidence(*match) for match in matches]
     options = [offered_dispositions(tag, match, candidate)
                for match, candidate in zip(matches, candidates, strict=True)]
     findings = validate_findings(packet['findings'], candidates, options)
     grouped = {kind: [] for kind in DISPOSITIONS if kind != 'none'}
+    if input_check:
+        # Use proof from this render's pinned source and inventory, not from a
+        # model disposition or excerpt. This permits inspection only.
+        symbol = input_check.symbol
+        fields = ' and '.join(f'`{field}`' for field in input_check.fields)
+        pointers = repo_pointers(base, config.facts[symbol])
+        grouped['before'].append(
+            f'- **`{symbol}`** — [Exact patch notes]({release_link}) (release body L1–L1). '
+            f'Public source excerpt: “{public_excerpt([input_check.line])}”\n'
+            f'  Literal `{symbol}` action references in checked-in YAML: {pointers}. '
+            f'Inspect {fields} at these call sites against the quoted condition before upgrading. '
+            'No runtime use or values were verified; no trial recommended.')
     unmatched = []
     none = 0
     for ref, disposition, first, last in findings:
@@ -1832,6 +1891,8 @@ def render(packet, sha, config, chunks):
         # Reapply the source policy at final dispatch, not just in the offer.
         focal, governing = matches[ref - 1]
         candidate = advice_evidence(focal, governing)
+        if candidate[-1] == 'patch-input-check':
+            continue  # The bounded inspection above is the only permitted output for this row.
         if disposition not in options[ref - 1]:
             disposition = 'unknown'
         if patch and reviewed_action(tag, focal, governing, candidate, 'after'):
