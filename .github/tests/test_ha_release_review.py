@@ -1,4 +1,5 @@
 """Offline release-review checks; fake HTTP/provider boundaries, no live writes."""
+import html
 import http.client
 import importlib
 import io
@@ -345,6 +346,81 @@ class UpgradeBrief(unittest.TestCase):
                     self.assertIn(f'release body {citation}', forced)
                 if ambiguous:
                     self.assertIn('Scope not established', forced)
+
+    def test_exact_patch_enclosing_scope_is_cited_without_quoting_sibling_items(self):
+        change = '- Repair MQTT discovery reconnect ([#123458])'
+        sibling = '- Change unrelated Zigbee pairing ([#123459])'
+        rule = 'MQTT discovery reconnect — administrators only'
+        preamble = 'The reconnect path in this release requires a provisioned account.'
+        child_rule = 'Supported on local hubs only.'
+        cases = (
+            ('governing heading', f'## {rule}\n\n{change}', [(1, 1, rule)], 3),
+            ('nested ancestry and preamble',
+             f'{preamble}\n\n## {rule}\n\n{sibling}\n\n### Local hubs\n{child_rule}\n\n{change}',
+             [(1, 1, preamble), (3, 3, rule), (7, 7, 'Local hubs'), (8, 8, child_rule)], 10),
+            ('unassigned text across a sibling', f'## Changes\n{sibling}\n\n{preamble}\n\n{sibling}\n{change}',
+             [(4, 4, preamble)], 7),
+            ('link in enclosing prose',
+             f'## Reconnect\nSee the [receiver rules](#receiver-rules).\n{sibling}\n{change}'
+             f'\n\n## Receiver rules\n{child_rule}', [(6, 7, child_rule)], 4),
+            ('linked section with separate item',
+             f'{change.replace(" ([#", ", see [receiver rules](#receiver-rules) ([#")}\n\n'
+             f'## Receiver rules\n{child_rule}\n{sibling}', [(3, 5, '')], 1),
+            ('long preamble is citation-only', '\n'.join([preamble] * 9 + ['', change]), [(1, 9, '')], 11),
+        )
+        inventory = r.Inventory(['mqtt'], {'mqtt.publish': [('packages/integrations/owntracks.yaml', 12)]})
+        for name, notes, scopes, first in cases:
+            with self.subTest(name=name):
+                def api(path):
+                    data = public_api(path)
+                    return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
+
+                offers = []
+
+                def provider(payload):
+                    offers.extend(prompt(payload))
+                    return reply([[o['ref'], 'unknown', 1, 1] for o in offers])
+
+                generate = Mock(side_effect=provider)
+                packet, chunks = r.analyse(api, source, generate, SHA, PATCH, inventory)
+                generate.assert_called_once()
+                mqtt, = offers
+                self.assertNotIn('unrelated Zigbee', json.dumps(mqtt))
+                self.assertEqual(mqtt['allowed'], ['unknown'])
+                self.assertIn('Repair MQTT discovery reconnect', mqtt['lines'][0])
+                offered_contexts = mqtt.get('document_context', [])
+                for left, right, words in scopes:
+                    offered = [x['excerpt'] for x in offered_contexts if x.get('first') == left and x.get('last') == right]
+                    self.assertTrue(offered, f'Missing offered range L{left}–L{right}')
+                    if words:
+                        self.assertIn(words, html.unescape(' '.join(offered)))
+                    else:
+                        self.assertEqual(offered, [''])
+                report = r.render(packet, SHA, inventory, chunks)[1]
+                self.assertIn(f'release body L{first}–L{first}', report)
+                self.assertIn('Scope not established', report)
+                self.assertIn('No trial recommended', report)
+                self.assertIn('No action indicated for 0 of 1', report)
+                self.assertNotIn('unrelated Zigbee', report)
+                for left, right, words in scopes:
+                    self.assertIn(f'release body L{left}–L{right}', report)
+                    self.assertIn(words or 'read the full cited range', html.unescape(report))
+                for disposition, bounds in [('none', (0, 0)), ('after', (1, 1))]:
+                    with patch.object(r, 'validate_findings', return_value=[[1, disposition, *bounds]]):
+                        self.assertEqual(report, r.render(packet, SHA, inventory, chunks)[1])
+
+    def test_exact_patch_context_budget_does_not_drop_governing_ranges(self):
+        notes = '\n\n'.join(['Access conditions apply.'] * 17 +
+                            ['- Repair MQTT discovery reconnect ([#123458])'])
+
+        def api(path):
+            data = public_api(path)
+            return {**data, 'body': notes} if path.endswith('/tags/' + PATCH) else data
+
+        generate = Mock()
+        with self.assertRaisesRegex(r.Closed, 'reference budget exceeded; no partial review'):
+            r.analyse(api, source, generate, SHA, PATCH, r.Inventory(['mqtt']))
+        generate.assert_not_called()
 
     def test_audited_incidental_patch_sibling_counts_without_dismissing_a_condition(self):
         notes = ('- Repair MQTT discovery reconnect ([#123458])\n'

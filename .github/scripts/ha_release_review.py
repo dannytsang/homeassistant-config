@@ -791,6 +791,7 @@ class NarrativeSource:
     document: NarrativeDocument | None = None
     structured: bool = False
     unresolved: tuple[tuple[int, int], ...] = ()
+    patch_items: tuple[tuple[int, int], ...] = ()
 
 
 def section_evidence(focal: Candidate, governing: NarrativeSource | None) -> Candidate:
@@ -859,11 +860,13 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate):
     rows = []
     linked_ranges = set()
 
-    def add(left, right, lines, **kind):
+    def add(left, right, lines, *, citation_only=False, unresolved=False, **kind):
         masked = any(raw.strip() and not line for raw, line in
                      zip(document.raw[left - 1:right], lines, strict=True))
-        excerpt = public_excerpt(lines) if len(lines) <= 8 and not masked else ''
+        excerpt = public_excerpt(lines) if len(lines) <= 8 and not masked and not citation_only else ''
         rows.append(dict(kind, first=left, last=right, excerpt=excerpt))
+        if unresolved:
+            rows[-1]['unresolved'] = True
         linked_ranges.add((left, right))
 
     for left, right in governing.unresolved:
@@ -871,7 +874,8 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate):
 
     # Resolve only uniquely indexed same-document heading references. Preserve
     # unresolved anchors as text; inference from an absent link is never positive proof.
-    span = '\n'.join(document.prose[first - 1:last])
+    spans = ((first, last), *governing.unresolved)
+    span = '\n\n'.join('\n'.join(document.prose[left - 1:right]) for left, right in spans)
     links = (r'(?<!!)\[([^\]\n]+)\](?:\(<?([^\s)>]+)>?(?:[ \t]+"[^"\n]*")?\)'
              r'|\[([^\]\n]*)\])?')
     references = []
@@ -901,7 +905,12 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate):
             right -= 1
         lines = lines[:right - left + 1]
         if document.belongs_to_base(left, right):
-            add(left, right, lines, reference=reference, anchor=target)
+            # A section link does not make every change under that heading a
+            # condition of this item. Keep the exact pointer, not the mixed quote.
+            mixed_items = any(a <= right and b >= left and not first <= a <= b <= last
+                              for a, b in governing.patch_items)
+            add(left, right, lines, citation_only=mixed_items, unresolved=mixed_items,
+                reference=reference, anchor=target)
         else:
             rows.append({'reference': reference})
     require(len(rows) <= 16, 'Narrative reference budget exceeded; no partial review was published')
@@ -931,45 +940,53 @@ def document_context(governing: NarrativeSource | None, candidate: Candidate):
 
 
 def patch_passages(document):
-    """Index roots and context before filtering PR links or matching subjects.
+    """Partition the full exact body before selecting PR-linked changes.
 
-    An indented continuation belongs to its list item. Unattributed material
-    is separate possible context for either adjoining root in the same section.
+    Keep item ownership separate from the direct prose in its enclosing
+    sections. That prose (including the document preamble) may govern across
+    intervening list items; it never makes a sibling's text part of the claim.
     """
     roots = []
-    previous = gap = None
-    headings = {line for line, _, _ in document.headings}
+    shared = {0: []}
+    stack = [(0, 0)]
+    item = None
+    headings = {line: depth for line, depth, _ in document.headings}
     definitions = {line for line, _, _ in document.definitions}
     for number, (raw, prose) in enumerate(zip(document.raw, document.prose, strict=True), 1):
-        if number in headings:
-            previous = gap = None
+        if depth := headings.get(number):
+            while stack[-1][1] >= depth:
+                stack.pop()
+            stack.append((number, depth))
+            shared[number] = [(number, number)]  # Keep the heading distinct from prose.
+            item = None
             continue
         if not raw.strip() or number in definitions:
             continue
         expanded = raw.expandtabs(4)
         indent = len(expanded) - len(expanded.lstrip())
+        if item is not None and indent >= item[1]:
+            item[2][1] = number
+            continue
         marker = LIST_MARKER.match(expanded[indent:]) if indent < 4 and prose else None
-        if marker and (previous is None or indent < previous[1]):
-            previous = (number, indent + marker.end(), {'before': gap, 'end': number})
-            roots.append(previous)
-            gap = None
-        elif previous is not None and gap is None and indent >= previous[1]:
-            previous[2]['end'] = number
+        section = stack[-1][0]
+        if marker:
+            item = (tuple(line for line, _ in stack), indent + marker.end(), [number, number])
+            roots.append(item)
         else:
-            if gap is None:
-                gap = [number, number]
-                if previous is not None:
-                    previous[2]['after'] = gap
+            ranges = shared[section]
+            if ranges and ranges[-1][1] == number - 1 and ranges[-1][0] != section:
+                ranges[-1] = (ranges[-1][0], number)
             else:
-                gap[1] = number
-    for first, _, span in roots:
+                ranges.append((number, number))
+            item = None
+    item_ranges = tuple(tuple(span) for _, _, span in roots)
+    for ancestry, _, (first, last) in roots:
         line = document.prose[first - 1]
         if re.match(CHANGE_ENTRY, line):
-            last = span['end']
-            unresolved = tuple(tuple(row) for row in (span['before'], span.get('after')) if row)
+            unresolved = tuple(sorted(span for heading in ancestry for span in shared[heading]))
             yield 'patch', first, first, '', [line], NarrativeSource(
                 first, document.raw[first - 1:last], document.prose[first - 1:last], '', first,
-                document=document, structured=True, unresolved=unresolved)
+                document=document, structured=True, unresolved=unresolved, patch_items=item_ranges)
 
 
 def release_units(chunks):
@@ -1800,8 +1817,9 @@ def render(packet, sha, config, chunks):
                   'This is not an exhaustive compatibility review or upgrade approval. Read the complete official notes.'])
     if patch:
         lines.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
-        lines.append('Screening starts from PR-linked change entries; other body text may provide context but '
-                     'is not exhaustively classified. An unaudited match is not counted as no action.')
+        lines.append('Screening starts from PR-linked change entries. Enclosing or linked passages may constrain a '
+                     'change; separate entries and sections are not exhaustively checked for dependencies. '
+                     'An unaudited match is not counted as no action.')
     else:
         lines.append('Findings use the initial monthly release sections, not later patch sections.')
         lines.append('Highlights without an attributable change statement were not assessed for applicability. '
