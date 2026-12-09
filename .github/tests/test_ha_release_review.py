@@ -230,6 +230,7 @@ class FullMonthlyBrief(unittest.TestCase):
                 provider.assert_called_once()
                 self.assertEqual(len(api.writes), 1)
                 body = api.rows[number]['body']
+                # Keep the prior renderer compactness target independent of the publish ceiling.
                 self.assertLessEqual(len(body.encode()), 60_000)
                 heading = '### Changelog evidence for manual review'
                 ledger = body.split(heading, 1)[1].split('\n### ', 1)[0]
@@ -281,7 +282,8 @@ class FullMonthlyBrief(unittest.TestCase):
                 r.render(packet, SHA, CONF, chunks)
 
         # The new issue fits, but user prose plus the managed block does not.
-        legacy = r.marker(MONTH) + '\n\n' + 'é' * 29_900
+        legacy = r.marker(MONTH) + '\n\n' + 'é' * 32_700
+        self.assertLess(len(legacy.encode('utf-8')), r.MAX_ISSUE_BYTES)
         previous = issue(83, MONTH, body=legacy)
         api = IssueAPI(previous)
         with self.assertRaisesRegex(r.Closed, 'Issue body budget exceeded'):
@@ -731,6 +733,65 @@ class UpgradeBrief(unittest.TestCase):
         with self.assertRaisesRegex(r.Closed, 'Candidate limit'):
             r.model_findings(too_large, CONF, chunks * (r.MAX_CANDIDATES // len(chunks) + 1))
         too_large.assert_not_called()
+
+    def test_bound_stop_reply_requires_complete_coverage_independent_of_order(self):
+        rows = [[1, 1], [2, 1], [3, 1]]
+
+        def check_offer(payload):
+            self.assertEqual([item['ref'] for item in prompt(payload)], [1, 2, 3])
+
+        def complete(payload):
+            check_offer(payload)
+            return bound_reply(payload, [rows[2], rows[0], rows[1]])
+
+        full = Mock(side_effect=complete)
+        packet, chunks = analyse(provider=full)
+        self.assertEqual([row[0] for row in packet['findings']], [1, 2, 3])
+        full.assert_called_once()
+
+        message = ('Gemini reply has incomplete candidate coverage (expected=3, received={}, missing={}); '
+                   'no review was published')
+        for subset, missing in (([rows[2], rows[0]], 1), ([], 3)):
+            def respond(payload):
+                check_offer(payload)
+                return bound_reply(payload, subset)
+
+            with self.subTest(received=len(subset)):
+                provider = Mock(side_effect=respond)
+                with self.assertRaises(r.Closed) as exc:
+                    analyse(provider=provider)
+                self.assertEqual(str(exc.exception), message.format(len(subset), missing))
+                provider.assert_called_once()
+
+        # Revalidation at render cannot accept a partial publication packet either.
+        with self.assertRaises(r.Closed) as exc:
+            r.render({**packet, 'findings': packet['findings'][::2]}, SHA, CONF, chunks)
+        self.assertEqual(str(exc.exception), message.format(2, 1))
+
+    def test_invalid_or_unfinished_replies_fail_before_final_coverage_gate(self):
+        cases = (
+            ('duplicate', [[1, 1], [1, 1]], 'STOP', False, 'Gemini returned duplicate evidence matches'),
+            ('invalid ref', [[4, 1]], 'STOP', False,
+             'Gemini finding 1 violated the evidence allowlist: match reference is out of range'),
+            ('invalid option', [[1, 999]], 'STOP', False,
+             'Gemini finding 1 violated the evidence allowlist: disposition option index is not allowed'),
+            ('truncated JSON', [[3, 1], [1, 1]], 'STOP', True, 'Gemini response: invalid JSON'),
+            ('output limit', [[3, 1], [1, 1]], 'MAX_TOKENS', False, 'Gemini did not complete one response'),
+            ('output limit with truncated JSON', [[3, 1], [1, 1]], 'MAX_TOKENS', True,
+             'Gemini did not complete one response'),
+        )
+        for label, rows, reason, truncate, expected in cases:
+            def respond(payload):
+                obj = {'offer_id': request_offer(payload)['offer_id'], 'findings': rows}
+                text = json.dumps(obj)
+                return reply(text=text[:-1] if truncate else text, reason=reason)
+
+            with self.subTest(case=label):
+                provider = Mock(side_effect=respond)
+                with self.assertRaises(r.Closed) as exc:
+                    analyse(provider=provider)
+                self.assertEqual(str(exc.exception), expected)
+                provider.assert_called_once()
 
     def test_no_candidates_is_distinct_from_verified_compatibility(self):
         provider = Mock(side_effect=lambda payload: bound_reply(payload, []))
@@ -2120,6 +2181,59 @@ class ChangeUnitLedger(unittest.TestCase):
 
 
 class IssuePublishing(unittest.TestCase):
+    def test_create_counts_wrappers_and_utf8_at_issue_body_limit(self):
+        packet, chunks = analyse(PATCH)
+        title, brief = r.render(packet, SHA, CONF, chunks)
+        identity = r.marker(PATCH)
+        wrapped = r.managed_body(identity, brief.removeprefix(identity + '\n\n'))
+        padding = '\nRésumé ' + 'x' * (65_536 - len((wrapped + '\nRésumé ').encode('utf-8')))
+        for extra in ('', 'x'):
+            with self.subTest(extra_bytes=len(extra)):
+                complete = brief + padding + extra
+                body = r.managed_body(identity, complete.removeprefix(identity + '\n\n'))
+                self.assertEqual(len(body.encode('utf-8')), 65_536 + len(extra))
+                self.assertLess(len(body), 65_536)
+                api = IssueAPI()
+                # Inject an exact-size brief to exercise the real final create guard.
+                with patch.object(r, 'render', return_value=(title, complete)):
+                    if extra:
+                        with self.assertRaisesRegex(r.Closed, 'body budget'):
+                            r.publish(api, packet, SHA, CONF, raw=source)
+                        self.assertEqual(api.writes, [])
+                        self.assertEqual(api.rows, {})
+                    else:
+                        self.assertEqual(r.publish(api, packet, SHA, CONF, raw=source), 81)
+                        self.assertEqual(api.writes, [(ISSUES, None, {'title': title, 'body': body})])
+                        self.assertEqual(api.rows[81]['body'], body)
+                        self.assertEqual(api.calls[-1], f'{ISSUES}/81')
+
+    def test_update_counts_and_preserves_utf8_human_text_at_issue_body_limit(self):
+        packet, chunks = analyse(PATCH)
+        _, brief = r.render(packet, SHA, CONF, chunks)
+        identity = r.marker(PATCH)
+        generated = brief.removeprefix(identity + '\n\n')
+        before, after = '\n\nRésumé avant', '\n\nRésumé après ☕ '
+        wrapped = r.managed_body(identity + before, generated)
+        padding = 'x' * (65_536 - len((wrapped + after).encode('utf-8')))
+        for extra in ('', 'x'):
+            with self.subTest(extra_bytes=len(extra)):
+                human_tail = after + padding + extra
+                existing = issue(81, body=r.managed_body(identity + before, 'Old brief') + human_tail)
+                expected = wrapped + human_tail
+                self.assertEqual(len(expected.encode('utf-8')), 65_536 + len(extra))
+                self.assertLess(len(expected), 65_536)
+                api = IssueAPI(existing)
+                if extra:
+                    with self.assertRaisesRegex(r.Closed, 'body budget'):
+                        r.publish(api, packet, SHA, CONF, raw=source)
+                    self.assertEqual(api.writes, [])
+                    self.assertEqual(api.rows[81], existing)
+                else:
+                    self.assertEqual(r.publish(api, packet, SHA, CONF, raw=source), 81)
+                    self.assertEqual(api.writes, [(f'{ISSUES}/81', 'PATCH', {'body': expected})])
+                    self.assertEqual(api.rows[81], {**existing, 'body': expected})
+                    self.assertEqual(api.calls[-1], f'{ISSUES}/81')
+
     def test_partial_issue_rows_prevent_create_even_when_the_page_is_readable(self):
         packet, _ = analyse(PATCH)
         existing = issue(83)

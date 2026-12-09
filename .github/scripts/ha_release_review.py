@@ -35,7 +35,8 @@ DATE = r'20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
 MARKDOWN_CUTOFF = 1_000_000  # bytes per official Markdown file; do not truncate
 MAX_SECTIONS = 500
 MAX_CANDIDATES = 300
-MAX_ISSUE_BYTES = 60_000
+# Use UTF-8 bytes for a conservative bound on GitHub's issue character limit.
+MAX_ISSUE_BYTES = 65_536
 MAX_LINE = 100_000
 ISSUE_PAGE_LIMIT = 20
 ROOT_HINTS = frozenset('''automation cloud conversation default_config device_tracker ffmpeg frontend
@@ -1547,7 +1548,10 @@ def validate_findings(rows, choices, *, wire=False):
             require(all(type(line) is int for line in selection) and tuple(selection) == span,
                     err + 'excerpt must match the complete locally offered span')
         validated.append([ref, label, *span])
-    require(len(used) == len(choices), 'Gemini reply has incomplete candidate coverage; no review was published')
+    expected, received = len(choices), len(used)
+    if received != expected:
+        raise Closed('Gemini reply has incomplete candidate coverage '
+                     f'(expected={expected}, received={received}, missing={expected - received}); no review was published')
     return sorted(validated)
 
 
