@@ -107,7 +107,75 @@ The workflow proves that the webhook was requested; the final pull, local check,
 | `security.yml` | Push, PR, weekly Monday | Secret scanning (TruffleHog, Gitleaks), dependency audit of resolved external integrations, and Bandit for CI Python |
 | `metrics.yml` | Push, weekly Sunday | Config statistics and health checks |
 | `labeler.yml` | Hourly on the upstream default branch at :17 UTC | Reconciles file-based labels on open PRs |
+| `ha-release-review.yml` | Daily or manual exact stable Core tag | Produces an advisory upgrade brief and creates or refreshes the exact-version review issue |
 | `stale.yml` | Daily | Marks stale issues/PRs for closure |
+
+### Home Assistant Core Release Reviews
+
+The [release review workflow](ha-release-review.yml) screens the official Core
+release for the exact `YYYY.M.P` tag. Base releases use pinned monthly notes and
+changelog sections; patch reviews use their own Core release notes, not the
+monthly release or later patches. The issue links the release passages and any
+relevant checked-in evidence. Action references must be literal calls in parsed
+package automation or script action sequences, not examples in strings. They do
+not establish effective inputs or live use, and the external integration
+manifest is a CI inventory, not a list of HACS installations.
+
+Gemini gets public release text and allowlisted Home Assistant schema/domain
+identifiers with evidence types. It does not get configuration paths, contents,
+values, device/entity names, or live state. It selects a disposition and source
+lines for each screened candidate. The script validates all references, quotes
+the public source as text, and renders conditional checks and optional trials.
+Named release panels and changelog groups identify the affected subjects;
+incidental mentions in those entries do not imply another integration changed.
+Outside these structured sections, the screen offers only bounded statements
+of changed behavior for the named subject. Code examples, quotes, headings, and
+incidental mentions do not establish relevance. Gemini must cite the complete
+offered passage, including directly attached prerequisites or exceptions that
+the screen can attribute to the claim, whether the text states the requirement
+first or starts by explaining what it applies to. The renderer quotes that same
+passage, not neighboring text. If a prerequisite's target is ambiguous or the
+complete wording cannot be safely quoted, that item links to the source for a
+manual check without suggesting a trial; other findings remain visible.
+A documented ESPHome radio receiver loss remains a
+conditional pre-upgrade check, not an optional feature or a no-action finding;
+the repository does not establish which hardware is in use. The issue links
+the full notes for manual review of highlights the screen could not assess;
+a missing finding is not a compatibility verdict.
+Within a breaking-change panel, separately delimited entries and explicitly
+addressed app audiences are reviewed independently. Attribution and reference
+definitions are not change evidence. The report cites the complete entry so
+a short model selection cannot hide a condition or exception. An integration
+hint does not establish use of an app named in the same panel.
+An official breaking change naming a verified action remains a linked
+pre-upgrade check even if Gemini returns no action. Other breaking changes with
+unverified applicability remain linked as unresolved, not counted as no action.
+Malformed, incomplete, over-budget or drifting evidence stops publication
+rather than producing a truncated review. The screen cannot prove absence or
+compatibility; dynamic actions, UI-only entries and live behavior need manual checks.
+
+Only the publisher can write issues. The schedule/manual runs share a workflow
+concurrency group. For a release, the publisher scans both open and closed
+issues, finds the exact standalone marker in a trusted bot issue in this repo,
+and updates only the generated body block. Unchanged content is a no-op. Legacy
+body text is retained and the first new brief is appended; comments, title and
+open/closed state are not modified. Put notes in comments or outside the
+generated block. Ambiguous identity, a concurrently observed change or an
+edited generated block stops publication, as does an issue listing with missing
+or malformed body data. Avoid editing the issue body while
+the publisher runs: GitHub provides no atomic compare-and-swap for issue bodies.
+
+For an authorised local preview, use a Python environment with `PyYAML==6.0.3`
+installed, supply `GEMINI_API_KEY` via the approved secret environment, then run
+from the repository (read-only `GH_TOKEN` is optional):
+
+```sh
+GITHUB_SHA="$(git rev-parse origin/main)" REQUESTED_RELEASE=2026.12.0 \
+  python3 -B .github/scripts/ha_release_review.py dry-run
+```
+
+`dry-run` makes one Gemini request and prints the advisory brief; it does not
+write an Actions packet, create or edit an issue, deploy, or change configuration.
 
 ### External Integration Validation
 
