@@ -387,10 +387,11 @@ def git(*args):
 
 
 class Inventory:
-    def __init__(self, names, facts=None, external=()):
+    def __init__(self, names, facts=None, external=(), *, roles=None):
         self.names = sorted(set(names))
         self.facts = facts or {}
         self.external = frozenset(external)
+        self.roles = roles or {}  # Local render only, never passed to the provider.
 
 
 YAML_TAG = 'tag:yaml.org,2002:'
@@ -411,12 +412,19 @@ def yaml_items(node):
     return (node,)  # Some HA sequence fields also accept a single mapping.
 
 
-def action_facts(text):
+def compose_config(text):
     # Compose only: retain source marks, never construct objects or resolve HA tags/includes.
     try:
-        root = yaml.compose(text, Loader=yaml.SafeLoader)
+        return yaml.compose(text, Loader=yaml.SafeLoader)
     except (yaml.YAMLError, RecursionError):
         raise Closed('Configuration YAML could not be parsed for action evidence') from None
+
+
+def action_facts(text):
+    return literal_actions(compose_config(text), ACTION_FIELDS)
+
+
+def literal_actions(root, allowed):
     pending = []
     for key, node in yaml_map(root).items():
         if key.split(' ', 1)[0] == 'automation':
@@ -438,12 +446,51 @@ def action_facts(text):
                 call = calls[0]
                 if (isinstance(call, ScalarNode) and call.tag == YAML_TAG + 'str'
                         and call.style not in ('|', '>') and call.start_mark.line == call.end_mark.line
-                        and call.value in ACTION_FIELDS):
+                        and call.value in allowed):
                     facts.add((call.value, call.start_mark.line + 1))
             pending.extend(fields[key] for key in ('sequence', 'parallel', 'then', 'else', 'default') if key in fields)
             pending.append(yaml_map(fields.get('repeat')).get('sequence'))
             pending.extend(yaml_map(choice).get('sequence') for choice in yaml_items(fields.get('choose')))
     yield from sorted(facts, key=lambda fact: (fact[1], fact[0]))
+
+
+def structural_roles(root):
+    # Project only fixed schema roles and coordinates, never a YAML value,
+    # identifier, or include/secret target. No inference from a package name.
+    for key, node in yaml_map(root).items():
+        domain = key.split(' ', 1)[0]
+        if domain == 'mqtt':
+            for section in yaml_items(node):
+                sensors = yaml_map(section).get('sensor')
+                for sensor in yaml_items(sensors):
+                    topic = yaml_map(sensor).get('state_topic')
+                    if isinstance(topic, ScalarNode):
+                        yield 'mqtt.sensor.state_topic', topic.start_mark.line + 1
+        elif domain == 'automation':
+            for automation in yaml_items(node):
+                fields = yaml_map(automation)
+                for trigger in yaml_items(fields.get('triggers', fields.get('trigger'))):
+                    for field in ('trigger', 'platform'):
+                        value = yaml_map(trigger).get(field)
+                        if (isinstance(value, ScalarNode) and value.tag == YAML_TAG + 'str'
+                                and value.value == 'numeric_state'):
+                            yield 'automation.numeric_state_trigger', value.start_mark.line + 1
+        elif domain == 'template':
+            for block in yaml_items(node):
+                for cover in yaml_items(yaml_map(block).get('cover')):
+                    fields = yaml_map(cover)
+                    for option in ('open_tilt_position', 'closed_tilt_positions', 'tilt_start_angle', 'tilt_end_angle'):
+                        if option in fields:
+                            yield 'template.cover.tilt_options', fields[option].start_mark.line + 1
+        elif domain == 'recorder':
+            value = yaml_map(node).get('db_url')
+            if isinstance(value, ScalarNode) and value.tag == '!secret':
+                yield 'recorder.db_url_secret', value.start_mark.line + 1
+        elif domain == 'utility_meter':
+            for meter in yaml_map(node).values():
+                fields = yaml_map(meter)
+                if isinstance(cron := fields.get('cron'), ScalarNode):
+                    yield 'utility_meter.cron', cron.start_mark.line + 1
 
 
 def inventory(sha):
@@ -472,15 +519,26 @@ def inventory(sha):
                 and matches(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', row.get('repository')),
                 'External integration inventory needs a privacy review')
         external.add(row['domain'])
+    roles = {}
+    for role, line in structural_roles(compose_config(root)):
+        roles.setdefault(role, []).append(('configuration.yaml', line))
     files = git('ls-tree', '-r', '--name-only', '-z', sha, '--', 'packages').split('\0')
     for path in files:
         if matches(r'packages/[a-z0-9_/-]+\.ya?ml', path):
-            for symbol, line in action_facts(git('show', f'{sha}:{path}')):
-                facts.setdefault(symbol, []).append((path, line))
-                found.add(symbol.split('.')[0])
+            node = compose_config(git('show', f'{sha}:{path}'))
+            for symbol, line in literal_actions(node, {*ACTION_FIELDS, 'cover.set_cover_tilt_position'}):
+                if symbol in ACTION_FIELDS:
+                    facts.setdefault(symbol, []).append((path, line))
+                    found.add(symbol.split('.')[0])
+                else:
+                    roles.setdefault(symbol, []).append((path, line))
+            for role, line in structural_roles(node):
+                refs = roles.setdefault(role, [])
+                if (path, line) not in refs:
+                    refs.append((path, line))
     for domain in external:
         facts.setdefault(domain, []).append(('.github/ci/external-integrations.json', None))
-    return Inventory(found | external, facts, external)
+    return Inventory(found | external, facts, external, roles=roles)
 
 
 def ci_evidence(api, sha):
@@ -1754,9 +1812,9 @@ def repo_facts(config, symbol, kind):
     return facts, action_hint
 
 
-def repo_pointers(base, facts, *, index=None):
+def repo_pointers(base, facts, *, index=None, limit=5):
     pointers = []
-    for fact in facts[:5]:
+    for fact in facts[:limit]:
         if index is None:
             pointers.append(repo_link(base, fact))
         else:
@@ -1764,8 +1822,8 @@ def repo_pointers(base, facts, *, index=None):
             # unrelated human text elsewhere in a managed issue.
             pointers.append(index.setdefault(fact, f'R{len(index) + 1}'))
     pointer = ', '.join(pointers)
-    if len(facts) > 5:
-        pointer += f' and {len(facts) - 5} more checked-in matches'
+    if len(facts) > limit:
+        pointer += f' and {len(facts) - limit} more checked-in matches'
     return pointer
 
 
@@ -1853,8 +1911,7 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
                 'If installed via HACS, compare its installed version and maintainer compatibility notes with this '
                 'Core change. No trial recommended until eligibility is verified.')
     if kind == 'custom-api':
-        inventory_link = (f'[CI inventory]({base}/.github/ci/external-integrations.json)' if repo_index is None
-                          else 'CI inventory above')
+        inventory_link = f'[CI inventory]({base}/.github/ci/external-integrations.json)'
         return (f'Compare the installed versions of custom components with the {inventory_link} and their maintainer notes. '
                 'Confirm use of the affected API before deciding on a trial. '
                 'CI does not verify installed versions.')
@@ -1880,6 +1937,151 @@ def recommendation(symbol, kind, disposition, base, config, excerpt, audience=''
     raise AssertionError('Unsupported reviewed action')
 
 
+def flat_patch_changes(body):
+    """Recognise the generated flat Core list, not prose or scoped sublists.
+
+    A continuation, heading, unknown metadata, or incomplete/ambiguous PR
+    definition leaves the whole document on the existing manual path.
+    """
+    clean = body.replace('\r\n', '\n').rstrip('\n')
+    entries, gap, references = clean.partition('\n\n')
+    if not gap:
+        return {}
+    definitions = {}
+    for line in references.split('\n'):
+        definition = re.fullmatch(r'\[([#@\w -]+)\]: (https://[^\s<>]+)', line)
+        if not definition or definition[1] in definitions:
+            return {}
+        definitions[definition[1]] = definition[2]
+    rows = {}
+    for number, line in enumerate(entries.split('\n'), 1):
+        item = re.fullmatch(r"- (\S.*) \((\[@[\w-]+\]|@[\w-]+) - \[#(\d{1,9})\]\)"
+                            r"(?: \(\[([a-z0-9_]+ docs)\]\))?(?: \(dependency\))?", line)
+        if not item:
+            return {}
+        title, author, pr, docs = item.groups()
+        if (pr in rows or definitions.get(f'#{pr}') != f'https://github.com/home-assistant/core/pull/{pr}'
+                or (author.startswith('[') and definitions.get(author[1:-1]) != f'https://github.com/{author[2:-1]}')
+                or (docs and definitions.get(docs) != f'https://www.home-assistant.io/integrations/{docs[:-5]}/')):
+            return {}
+        rows[pr] = (title, number)
+    return rows
+
+
+def patch_household_checks(source, config, base):
+    changes = flat_patch_changes(source.body)
+    after, screened = [], []
+
+    def reference(pr, title):
+        change = changes.get(pr)
+        if change and change[0] == title:
+            return (f'[Exact patch notes]({source.url}) (release body L{change[1]}) · '
+                    f'[change #{pr}](https://github.com/home-assistant/core/pull/{pr})')
+        return ''
+
+    def links(role):
+        return repo_pointers(base, config.roles.get(role, ()), limit=2)
+
+    if ref := reference('196903', 'Fix MQTT losing all subscriptions after a wildcard unsubscribe race'):
+        if receives := links('mqtt.sensor.state_topic'):
+            after.append(f'- **MQTT sensor updates** — {ref}. Core could lose all MQTT subscriptions after a '
+                         f'wildcard unsubscribe race. The checked-in MQTT sensors declare `state_topic` at {receives}; '
+                         'these sensors receive state over MQTT, so readings could go stale if subscriptions were lost. '
+                         'If these sensors are in use, check that readings keep updating during normal activity after '
+                         'upgrading. No occurrence of the race, stale readings, or live device use was verified.')
+        if publishes := repo_pointers(base, config.facts.get('mqtt.publish', ()), limit=3):
+            screened.append(f'- **MQTT publishing is a different path** — {ref}. The `mqtt.publish` calls at '
+                            f'{publishes} send messages; they do not establish subscription exposure. No change to '
+                            'those calls is indicated by this fix. Other live subscriptions were not checked.')
+    if ref := reference('195948', "Don't let numeric state trigger overwrite the trace of other runs"):
+        if triggers := links('automation.numeric_state_trigger'):
+            after.append(f'- **Automation traces** — {ref}. A numeric-state trigger evaluated in another action’s '
+                         f'context could overwrite that action’s trace, not change trigger behaviour. Checked-in '
+                         f'`numeric_state` triggers include {triggers}. No YAML edit; if investigating a misleading '
+                         'trace, read a normal post-upgrade run to see whether it now shows the action result. '
+                         'No overlapping runs or misleading traces were verified.')
+    if ref := reference('196133', 'Restore template cover tilt options'):
+        if options := links('template.cover.tilt_options'):
+            after.append(f'- **Template cover tilt** — {ref}. Configured tilt options could fall back to defaults '
+                         f'after restart until refreshed. Options are declared at {options}. If used, inspect normal '
+                         'cover behaviour after upgrading; older stored data may still use defaults until refreshed. '
+                         'No active cover or symptom was verified.')
+        elif calls := links('cover.set_cover_tilt_position'):
+            screened.append(f'- **Cover commands do not establish template-cover restore exposure** — {ref}. The '
+                            f'`cover.set_cover_tilt_position` calls at {calls} operate covers, but do not declare the '
+                            'template-cover tilt options restored after restart. No such literal options were found '
+                            'in the scanned modern template YAML. No action on those calls alone; live covers were not checked.')
+    return after, screened
+
+
+# These bind complete reviewed sections (incl. exceptions), not keywords or
+# line numbers. If upstream revises the wording, keep ordinary manual triage.
+MONTHLY_HOUSEHOLD_SECTIONS = {
+    '26a607b73c71f6df5f9777c3007e3557e6b52b227c6765b12d83a08810198cbd': 'recorder',
+    '84120200e253094da5cbd75cca43aeb3926959adcd15ef38f5b5fb1973baa0ef': 'flows',
+    '46587ff1' '0ef246ed' '65291299' 'b37dcde0' '3d0a2de0' 'a8a7d8ef' '61b58052' '8654c555': 'utility_meter',
+}
+ENERGY_SUGGESTIONS_SECTION = 'ba8021f16597f81192dbab9909818d7a992ef1453a186a53db92e5c70555efb3'
+
+
+def monthly_household_checks(chunks, config, base, notes_url, grouped):
+    notes = next((text for kind, _, _, text in chunks if kind == 'notes-document'), '')
+    ranges = tuple((first, last) for kind, first, last, _ in chunks if kind == 'notes')
+    document = NarrativeDocument.index(notes, ranges)
+    sections = {}
+    for panel in re.finditer(DETAILS, notes, re.DOTALL):
+        # Ignore only the dummy password in the official example URL.
+        normalised = re.sub(r'(?<=mysql://user:)[^@\s`]+(?=@host/)', '***', panel[0])
+        if not (name := MONTHLY_HOUSEHOLD_SECTIONS.get(digest(normalised))):
+            continue
+        first = notes.count('\n', 0, panel.start()) + 1
+        last = first + panel[0].count('\n')
+        if document.belongs_to_base(first, last) and document.prose[first - 1] == panel[0].splitlines()[0]:
+            sections.setdefault(name, []).append((first, last))
+
+    def reference(section):
+        if len(positions := sections.get(section, ())) != 1:
+            return ''
+        first, last = positions[0]
+        return f'[Official monthly notes]({notes_url}#L{first}-L{last})'
+
+    screened = []
+    if (ref := reference('recorder')) and (urls := config.roles.get('recorder.db_url_secret')):
+        grouped['before'].append(
+            f'- **Recorder database** — {ref}. SQLAlchemy now decodes `%` followed by two hex digits in the '
+            'database name or SQLite path. A literal escape there could send Recorder to a different or empty database. '
+            f'The checked-in `recorder.db_url` is a secret reference: {repo_pointers(base, urls)}. '
+            'Check the URL privately before upgrading; only if an affected name or path contains a literal `%HH`, '
+            'encode that literal `%` as `%25` per the notes. URL credentials and the default Recorder database are unaffected. '
+            'The secret value was not read.')
+    meters = repo_pointers(base, config.roles.get('utility_meter.cron', ()))
+    if (ref := reference('utility_meter')) and meters:
+        screened.append(
+            f'- **Utility Meter reset timing** — {ref}. A UI-created meter with a 28-day offset now resets '
+            f'on day 28 instead of day 29. The checked-in `utility_meter` schedule uses `cron`: {meters}. '
+            'The UI migration does not call for editing that YAML. If reset or billing timing matters, '
+            'check separately for affected meters in the live Utility Meter settings. No UI meter was verified.')
+    if (ref := reference('flows')) and config.external:
+        grouped['custom'].append(
+            f'- **Custom integration setup/options flows** — {ref}. A custom flow returning a plain-string '
+            '`type` instead of `FlowResultType` now raises `TypeError`, which can prevent setup or options from opening. '
+            f'Use the [CI manifest]({base}/.github/ci/external-integrations.json) as a shortlist and check installed '
+            'versions against maintainer notes before upgrading. The manifest establishes neither installed versions '
+            'nor use of this API.')
+    energy = [(start, text.strip('\n').split('\n')) for kind, start, _, text in chunks
+              if kind == 'notes' and digest(text.rstrip('\n')) == ENERGY_SUGGESTIONS_SECTION]
+    if meters and len(energy) == 1:
+        start, lines = energy[0]
+        first = start + lines.index('### Energy meters you forgot about')
+        last = start + lines.index('### More energy improvements') - 2
+        grouped['optional'].append(
+            f'- **Unassigned Energy meters** — [Official monthly notes]({notes_url}#L{first}-L{last}). '
+            'Settings → Energy can suggest eligible meters missing from the dashboard. '
+            f'The checked-in `utility_meter` schedule ({meters}) is a reason to review the suggestions, not proof '
+            'that a meter is eligible or missing. Add a suggestion only if it belongs in your dashboard; no YAML edit required.')
+    return screened
+
+
 def render(packet, sha, config, chunks):
     check_packet(packet, sha)
     require(source_digest(chunks) == packet['source_digest'], 'Release evidence changed between analysis and publication')
@@ -1897,37 +2099,44 @@ def render(packet, sha, config, chunks):
     repo = f'https://github.com/{REPO}'
     base = f'{repo}/blob/{sha}'
     title = f'Home Assistant Core {tag} release review'
-    lines = [marker(tag), '', f'[Official stable release]({release_link}) published {packet["released"]}.',
-             f'[Official monthly release notes]({urls["notes"]}) · [Official monthly changelog]({urls["changes"]})',
-             '', '## Repo evidence', '', f'- [Config snapshot]({repo}/tree/{sha}) (`{sha}`): '
-             f'[configuration.yaml]({base}/configuration.yaml), '
-             f'[integration packages]({repo}/tree/{sha}/packages/integrations), and '
-             f'[CI external integration inventory]({base}/.github/ci/external-integrations.json).',
-             '- The review uses public schema identifiers and checked-in hints, not configuration values.']
+    lines = [marker(tag), '']
+    provenance = [
+        '## Sources and repository evidence', '',
+        f'[Official stable release]({release_link}) published {packet["released"]}.',
+        f'[Official monthly release notes]({urls["notes"]}) · [Official monthly changelog]({urls["changes"]})',
+        '', f'- [Config snapshot]({repo}/tree/{sha}) (`{sha}`): '
+        f'[configuration.yaml]({base}/configuration.yaml), '
+        f'[integration packages]({repo}/tree/{sha}/packages/integrations), and '
+        f'[CI external integration inventory]({base}/.github/ci/external-integrations.json).',
+        '- The review uses public schema identifiers and checked-in hints, not configuration values.',
+    ]
     ci = packet['ci']
     if ci is not None:
         require(isinstance(ci, list) and len(ci) == 3 and integer(ci[0]) and integer(ci[1]) and timestamp(ci[2]),
                 'Publication CI metadata was invalid')
-        lines.append(f'- [Stable CI config check]({repo}/actions/runs/{ci[0]}/job/{ci[1]}) succeeded for '
+        provenance.append(f'- [Stable CI config check]({repo}/actions/runs/{ci[0]}/job/{ci[1]}) succeeded for '
                      f'this config SHA at {ci[2]}. The tested Core version was not verified.')
     else:
-        lines.append('- No successful, dated stable CI check was verified for this config SHA.')
-    lines.extend(['', '## Upgrade brief', '',
+        provenance.append('- No successful, dated stable CI check was verified for this config SHA.')
+    provenance.extend(['', '## Review scope', '',
                   'Gemini triaged a bounded set of public release passages against allowlisted hints. '
                   'This is not an exhaustive compatibility review or upgrade approval. Read the complete official notes.'])
     if patch:
-        lines.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
-        lines.append('Only separately reviewed changes or complete input conditions with literal checked-in calls '
-                     'get a household recommendation. Everything else remains in the manual review range below.')
+        provenance.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
     else:
-        lines.append('Citations cover the initial monthly release, not later patches. Unattributed highlights '
-                     'remain for manual review in the complete notes above.')
-        lines.append('Model choices describe triage, not permission to test or a finding of household impact. '
-                     'Follow the specific checks below; R-numbers identify pinned repository evidence.')
-    lines.append('Item-specific trials require reviewed evidence from the complete source for this exact version. '
+        provenance.append('Citations cover the initial monthly release, not later patches. Unattributed highlights '
+                     'remain for manual review in the complete notes.')
+        provenance.append('Model choices describe triage, not permission to test or a finding of household impact. '
+                     'R-numbers identify pinned repository evidence.')
+    provenance.append('Item-specific trials require reviewed evidence from the complete source for this exact version. '
                  'Related passages are pointers, not a complete list of eligibility rules.')
 
     grouped = {kind: [] for kind in DISPOSITIONS if kind != 'none'}
+    if patch_source:
+        after, screened = patch_household_checks(patch_source, config, base)
+        grouped['after'].extend(after)
+    else:
+        screened = monthly_household_checks(chunks, config, base, urls['notes'], grouped)
     repo_index = None if patch else {}
     changelog = {}
     if input_check:
@@ -2051,16 +2260,31 @@ def render(packet, sha, config, chunks):
         grouped[disposition].append(f'- **{subject}** — {reference}{model}. '
                                     f'{label}{": “" + excerpt + "”" if excerpt else "."}{extra}\n'
                                     f'  {advice}')
-    if config.external:
-        names = ', '.join(f'`{name}`' for name in sorted(config.external & EXTERNAL_HINTS))
-        inventory_label = f'[CI inventory]({base}/.github/ci/external-integrations.json)' if patch else 'CI inventory above'
-        grouped['custom'].append(f'- {inventory_label}: {names}. '
-                                 'Compare installed custom components and versions with their maintainers’ notes; '
-                                 'this list verifies neither installation nor compatibility.')
+    if config.external and not grouped['custom']:
+        inventory_label = f'[CI inventory]({base}/.github/ci/external-integrations.json)'
+        grouped['custom'].append(f'- No component-specific check was established. Use the {inventory_label} as '
+                                 'a shortlist for maintainer notes; it verifies neither installation nor compatibility.')
+    lines.extend(['## Household verdict', ''])
+    if any(grouped[kind] for kind in ('before', 'migration', 'rollback')):
+        lines.append('**Before upgrading:** Check the conditions below. A checked-in reference alone does not '
+                     'establish that an edit is required.')
+    elif grouped['after'] or screened:
+        lines.append('**Before upgrading:** No checked-in YAML edit identified by the household checks below. '
+                     'Other changes remain for manual review.')
+    else:
+        lines.append('**Applicability not established.** No specific before- or after-upgrade household check '
+                     'was established from the evidence below; this is not an all-clear.')
     for disposition, rows in grouped.items():
-        if rows:
+        if rows and disposition != 'unknown':
             heading = ('After-upgrade triage' if not patch and disposition == 'after' else DISPOSITIONS[disposition])
             lines.extend(['', f'### {heading}', '', *rows])
+    if screened:
+        lines.extend(['', '### Screened — not established for this configuration', '', *screened])
+    lines.extend(['', *provenance])
+    if grouped['unknown']:
+        lines.extend(['', f'### {DISPOSITIONS["unknown"]}', '',
+                      f'<details><summary>{len(grouped["unknown"])} items needing manual review</summary>', '',
+                      *grouped['unknown'], '', '</details>'])
     if unmatched:
         count = sum(map(len, unmatched.values()))
         noun = 'entry' if count == 1 else 'entries'
@@ -2080,13 +2304,14 @@ def render(packet, sha, config, chunks):
         lines.extend(['', '### Changelog evidence for manual review', '',
                       'Labels below are model choices, not household checks. Line numbers link to exact pinned ranges for '
                       'the change wording and any conditions; excerpts are not repeated here. Repository hints '
-                      'do not verify use of the affected path. No trial recommended for these entries.'])
-        lines.append('')
+                      'do not verify use of the affected path. No trial recommended for these entries.',
+                      '', '<details><summary>Exact changelog citations by subject</summary>', ''])
         for symbol, choices in changelog.items():
             facts, _ = repo_facts(config, symbol, 'repo-hint')
             pointers = repo_pointers(base, facts, index=repo_index)
             choices_text = '; '.join(f'`{choice}`: {", ".join(links)}' for choice, links in choices.items())
             lines.append(f'- **`{symbol}`**' + (f' ({pointers})' if pointers else '') + f' — {choices_text}')
+        lines.extend(['', '</details>'])
     if repo_index:
         lines.extend(['', '### Checked-in reference index', '',
                       *(f'- {label}: {repo_link(base, fact)}' for fact, label in repo_index.items())])
@@ -2096,8 +2321,7 @@ def render(packet, sha, config, chunks):
                       f'[Official Core {tag} patch notes]({scope["url"]}) '
                       f'(release body L{scope["first"]}–L{scope["last"]}).',
                       'Manual review: applicability and any governing conditions are not established for '
-                      'the changes without a separate recommendation. Check which affected paths are in use '
-                      'and read the exact notes for any access, setup, or compatibility limits. '
+                      'other changes. Read the exact notes for access, setup or compatibility limits. '
                       'No trial recommended for those changes; the citation does not assign a rule to any path.'])
         if scope['excerpt']:
             lines.extend(['', 'Sanitised source text; use the original notes for links and formatting.', '',
@@ -2106,7 +2330,7 @@ def render(packet, sha, config, chunks):
         else:
             lines.extend(['', 'Incomplete coverage: the full passage cannot be quoted safely within the brief. '
                                 'Read the cited release-body range; it is not an all-clear.'])
-    else:
+    elif candidates:
         lines.extend(['', f'### {DISPOSITIONS["none"]}', '',
                       f'No action indicated for {none} of {len(candidates)} screened candidates. '
                       'This does not establish compatibility or prove that an unlisted integration is absent.'])
