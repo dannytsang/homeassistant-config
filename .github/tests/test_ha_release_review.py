@@ -412,6 +412,36 @@ class HouseholdImpact(unittest.TestCase):
         self.assertIn('do not establish subscription exposure', body)
         self.assertNotIn('normal activity', body)
 
+    def test_mqtt_receiving_role_requires_a_supported_nonempty_scalar(self):
+        for value in ('null', '!unknown PRIVATE_TOPIC', '42', "''", '{topic: PRIVATE_TOPIC}'):
+            with self.subTest(value=value):
+                body = self.review(self.receive.replace('PRIVATE_TOPIC', value) + self.publish)
+                self.assertNotIn('**MQTT sensor updates**', body)
+                self.assertIn('do not establish subscription exposure', body)
+        self.assertIn('**MQTT sensor updates**', self.review(
+            self.receive.replace('PRIVATE_TOPIC', '!secret PRIVATE_TOPIC')))
+
+    def test_mqtt_alias_cites_the_subscription_key_not_the_value_anchor(self):
+        body = self.review('mqtt:\n  sensor:\n    - name: &topic PRIVATE_TOPIC\n      state_topic: *topic\n')
+        finding = next(line for line in body.splitlines() if '**MQTT sensor updates**' in line)
+        self.assertIn('demo.yaml#L4', finding)
+        self.assertNotIn('demo.yaml#L3', finding)
+        aliased_key = 'label: &field state_topic\nmqtt:\n  sensor:\n    - *field : PRIVATE_TOPIC\n'
+        self.assertNotIn('**MQTT sensor updates**', self.review(aliased_key))
+
+    def test_other_structural_roles_cite_their_declaration_keys(self):
+        text = ('automation:\n  - alias: &kind numeric_state\n    triggers:\n      - trigger: *kind\n'
+                'template:\n  - cover:\n      - name: &name PRIVATE_TOPIC\n        open_tilt_position: *name\n'
+                'recorder:\n  anchor: &url !secret PRIVATE_URL\n  db_url: *url\n'
+                'utility_meter:\n  example:\n    name: &cron PRIVATE_TOPIC\n    cron: *cron\n')
+        self.assertEqual(dict(r.structural_roles(r.compose_config(text))), {
+            'automation.numeric_state_trigger': 4, 'template.cover.tilt_options': 8,
+            'recorder.db_url_secret': 11, 'utility_meter.cron': 15,
+        })
+        cover_call = 'cover.set_cover_tilt_position'
+        cover = r.compose_config(f'automation:\n  - alias: &call {cover_call}\n    actions:\n      - action: *call\n')
+        self.assertEqual(list(r.literal_actions(cover, {cover_call}, key_coordinates={cover_call})), [(cover_call, 4)])
+
     def test_patch_citation_follows_the_exact_version_and_line(self):
         tag = '2026.12.3'
         first = '- Unrelated fix ([@pcc0x] - [#1234])\r\n'
@@ -450,12 +480,23 @@ SQLAlchemy, the database library behind the recorder and the SQL integration, no
 
 {% enddetails %}'''
         notes = NOTES.replace('## All changes', panel + '\n\n## All changes')
-        body = self.review(self.receive, notes=notes)
-        for text in ('configuration.yaml#L2', 'different or empty database', 'Check the URL privately',
-                     'only if', 'credentials and the default Recorder database are unaffected'):
-            self.assertIn(text, body)
-        changed = notes.replace('Usernames, passwords', 'Other setup rules apply. Usernames, passwords')
-        self.assertNotIn('Check the URL privately', self.review(self.receive, notes=changed))
+        with patch.object(r, 'REVIEWED_MONTHLY_HOUSEHOLD_POSTS', {r.digest(notes)}, create=True):
+            body = self.review(self.receive, notes=notes)
+            for text in ('configuration.yaml#L2', 'different or empty database', 'Check the URL privately',
+                         'only if', 'credentials and the default Recorder database are unaffected'):
+                self.assertIn(text, body)
+            recorder_line = notes.splitlines().index(panel.splitlines()[2]) + 1
+            ledger_row = next(line for line in body.splitlines() if line.startswith('- **`recorder`**'))
+            self.assertIn(f'#L{recorder_line}-L{recorder_line}', ledger_row)
+            self.assertIn('Summarized in the household checks above', ledger_row)
+            self.assertNotIn('SQLAlchemy', ledger_row)
+            qualifier = ('The Recorder and SQL item below does not apply to YAML-configured Recorder '
+                         'instances; do not edit their database URL.')
+            for changed in (notes.replace(panel, qualifier + '\n\n' + panel),
+                            notes.replace('Usernames, passwords', qualifier + ' Usernames, passwords')):
+                body = self.review(self.receive, notes=changed)
+                self.assertNotIn('Check the URL privately', body)
+                self.assertIn('Official monthly release notes', body)
 
 
 class UpgradeBrief(unittest.TestCase):

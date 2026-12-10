@@ -397,13 +397,24 @@ class Inventory:
 YAML_TAG = 'tag:yaml.org,2002:'
 
 
-def yaml_map(node):
+def yaml_entries(node):
     if not isinstance(node, MappingNode) or node.tag != YAML_TAG + 'map':
         return {}
-    pairs = [(key.value, value) for key, value in node.value
+    pairs = [(key.value, (key, value)) for key, value in node.value
              if isinstance(key, ScalarNode) and key.tag == YAML_TAG + 'str']
     result = dict(pairs)
     return result if len(pairs) == len(result) else {}
+
+
+def yaml_map(node):
+    return {name: value for name, (_, value) in yaml_entries(node).items()}
+
+
+def declared_fields(node):
+    # Aliased values point to the anchor's mark. Cite the declaration key,
+    # excluding aliased keys whose own declaration mark we cannot establish.
+    return {name: (value, key.start_mark.line + 1) for name, (key, value) in yaml_entries(node).items()
+            if node.start_mark.index <= key.start_mark.index < node.end_mark.index}
 
 
 def yaml_items(node):
@@ -424,7 +435,7 @@ def action_facts(text):
     return literal_actions(compose_config(text), ACTION_FIELDS)
 
 
-def literal_actions(root, allowed):
+def literal_actions(root, allowed, *, key_coordinates=()):
     pending = []
     for key, node in yaml_map(root).items():
         if key.split(' ', 1)[0] == 'automation':
@@ -441,13 +452,18 @@ def literal_actions(root, allowed):
         seen.add(node)  # Aliases can share or recursively reference nodes.
         for item in yaml_items(node):
             fields = yaml_map(item)
-            calls = [fields[key] for key in ('action', 'service') if key in fields]
+            calls = [key for key in ('action', 'service') if key in fields]
             if len(calls) == 1:
-                call = calls[0]
+                field = calls[0]
+                call = fields[field]
                 if (isinstance(call, ScalarNode) and call.tag == YAML_TAG + 'str'
                         and call.style not in ('|', '>') and call.start_mark.line == call.end_mark.line
                         and call.value in allowed):
-                    facts.add((call.value, call.start_mark.line + 1))
+                    if call.value in key_coordinates:
+                        if declaration := declared_fields(item).get(field):
+                            facts.add((call.value, declaration[1]))
+                    else:
+                        facts.add((call.value, call.start_mark.line + 1))
             pending.extend(fields[key] for key in ('sequence', 'parallel', 'then', 'else', 'default') if key in fields)
             pending.append(yaml_map(fields.get('repeat')).get('sequence'))
             pending.extend(yaml_map(choice).get('sequence') for choice in yaml_items(fields.get('choose')))
@@ -463,34 +479,34 @@ def structural_roles(root):
             for section in yaml_items(node):
                 sensors = yaml_map(section).get('sensor')
                 for sensor in yaml_items(sensors):
-                    topic = yaml_map(sensor).get('state_topic')
-                    if isinstance(topic, ScalarNode):
-                        yield 'mqtt.sensor.state_topic', topic.start_mark.line + 1
+                    topic, line = declared_fields(sensor).get('state_topic', (None, None))
+                    if (isinstance(topic, ScalarNode) and topic.tag in (YAML_TAG + 'str', '!secret')
+                            and topic.value.strip()):
+                        yield 'mqtt.sensor.state_topic', line
         elif domain == 'automation':
             for automation in yaml_items(node):
                 fields = yaml_map(automation)
                 for trigger in yaml_items(fields.get('triggers', fields.get('trigger'))):
-                    for field in ('trigger', 'platform'):
-                        value = yaml_map(trigger).get(field)
-                        if (isinstance(value, ScalarNode) and value.tag == YAML_TAG + 'str'
+                    for field, (value, line) in declared_fields(trigger).items():
+                        if (field in ('trigger', 'platform') and isinstance(value, ScalarNode) and value.tag == YAML_TAG + 'str'
                                 and value.value == 'numeric_state'):
-                            yield 'automation.numeric_state_trigger', value.start_mark.line + 1
+                            yield 'automation.numeric_state_trigger', line
         elif domain == 'template':
             for block in yaml_items(node):
                 for cover in yaml_items(yaml_map(block).get('cover')):
-                    fields = yaml_map(cover)
+                    fields = declared_fields(cover)
                     for option in ('open_tilt_position', 'closed_tilt_positions', 'tilt_start_angle', 'tilt_end_angle'):
                         if option in fields:
-                            yield 'template.cover.tilt_options', fields[option].start_mark.line + 1
+                            yield 'template.cover.tilt_options', fields[option][1]
         elif domain == 'recorder':
-            value = yaml_map(node).get('db_url')
-            if isinstance(value, ScalarNode) and value.tag == '!secret':
-                yield 'recorder.db_url_secret', value.start_mark.line + 1
+            value, line = declared_fields(node).get('db_url', (None, None))
+            if isinstance(value, ScalarNode) and value.tag == '!secret' and value.value.strip():
+                yield 'recorder.db_url_secret', line
         elif domain == 'utility_meter':
             for meter in yaml_map(node).values():
-                fields = yaml_map(meter)
-                if isinstance(cron := fields.get('cron'), ScalarNode):
-                    yield 'utility_meter.cron', cron.start_mark.line + 1
+                cron, line = declared_fields(meter).get('cron', (None, None))
+                if isinstance(cron, ScalarNode) and cron.tag == YAML_TAG + 'str' and cron.value.strip():
+                    yield 'utility_meter.cron', line
 
 
 def inventory(sha):
@@ -526,7 +542,8 @@ def inventory(sha):
     for path in files:
         if matches(r'packages/[a-z0-9_/-]+\.ya?ml', path):
             node = compose_config(git('show', f'{sha}:{path}'))
-            for symbol, line in literal_actions(node, {*ACTION_FIELDS, 'cover.set_cover_tilt_position'}):
+            cover_call = 'cover.set_cover_tilt_position'
+            for symbol, line in literal_actions(node, {*ACTION_FIELDS, cover_call}, key_coordinates={cover_call}):
                 if symbol in ACTION_FIELDS:
                     facts.setdefault(symbol, []).append((path, line))
                     found.add(symbol.split('.')[0])
@@ -2014,8 +2031,12 @@ def patch_household_checks(source, config, base):
     return after, screened
 
 
-# These bind complete reviewed sections (incl. exceptions), not keywords or
-# line numbers. If upstream revises the wording, keep ordinary manual triage.
+# Review the full post: a qualifier outside a detail panel can govern it.
+# A changed post keeps ordinary linked/manual triage until reviewed again.
+REVIEWED_MONTHLY_HOUSEHOLD_POSTS = {
+    '911241801592dc28e40accff67e29129918fea4f2ccc8673f9ae2217f65fb21b',
+}
+# Locate exact reviewed passages and their original coordinates, not keywords.
 MONTHLY_HOUSEHOLD_SECTIONS = {
     '26a607b73c71f6df5f9777c3007e3557e6b52b227c6765b12d83a08810198cbd': 'recorder',
     '84120200e253094da5cbd75cca43aeb3926959adcd15ef38f5b5fb1973baa0ef': 'flows',
@@ -2026,6 +2047,8 @@ ENERGY_SUGGESTIONS_SECTION = 'ba8021f16597f81192dbab9909818d7a992ef1453a186a53db
 
 def monthly_household_checks(chunks, config, base, notes_url, grouped):
     notes = next((text for kind, _, _, text in chunks if kind == 'notes-document'), '')
+    if digest(notes) not in REVIEWED_MONTHLY_HOUSEHOLD_POSTS:
+        return [], []
     ranges = tuple((first, last) for kind, first, last, _ in chunks if kind == 'notes')
     document = NarrativeDocument.index(notes, ranges)
     sections = {}
@@ -2039,14 +2062,17 @@ def monthly_household_checks(chunks, config, base, notes_url, grouped):
         if document.belongs_to_base(first, last) and document.prose[first - 1] == panel[0].splitlines()[0]:
             sections.setdefault(name, []).append((first, last))
 
+    summarized = []
+
     def reference(section):
         if len(positions := sections.get(section, ())) != 1:
             return ''
         first, last = positions[0]
+        summarized.append((first, last))
         return f'[Official monthly notes]({notes_url}#L{first}-L{last})'
 
     screened = []
-    if (ref := reference('recorder')) and (urls := config.roles.get('recorder.db_url_secret')):
+    if (urls := config.roles.get('recorder.db_url_secret')) and (ref := reference('recorder')):
         grouped['before'].append(
             f'- **Recorder database** — {ref}. SQLAlchemy now decodes `%` followed by two hex digits in the '
             'database name or SQLite path. A literal escape there could send Recorder to a different or empty database. '
@@ -2055,13 +2081,13 @@ def monthly_household_checks(chunks, config, base, notes_url, grouped):
             'encode that literal `%` as `%25` per the notes. URL credentials and the default Recorder database are unaffected. '
             'The secret value was not read.')
     meters = repo_pointers(base, config.roles.get('utility_meter.cron', ()))
-    if (ref := reference('utility_meter')) and meters:
+    if meters and (ref := reference('utility_meter')):
         screened.append(
             f'- **Utility Meter reset timing** — {ref}. A UI-created meter with a 28-day offset now resets '
             f'on day 28 instead of day 29. The checked-in `utility_meter` schedule uses `cron`: {meters}. '
             'The UI migration does not call for editing that YAML. If reset or billing timing matters, '
             'check separately for affected meters in the live Utility Meter settings. No UI meter was verified.')
-    if (ref := reference('flows')) and config.external:
+    if config.external and (ref := reference('flows')):
         grouped['custom'].append(
             f'- **Custom integration setup/options flows** — {ref}. A custom flow returning a plain-string '
             '`type` instead of `FlowResultType` now raises `TypeError`, which can prevent setup or options from opening. '
@@ -2079,7 +2105,7 @@ def monthly_household_checks(chunks, config, base, notes_url, grouped):
             'Settings → Energy can suggest eligible meters missing from the dashboard. '
             f'The checked-in `utility_meter` schedule ({meters}) is a reason to review the suggestions, not proof '
             'that a meter is eligible or missing. Add a suggestion only if it belongs in your dashboard; no YAML edit required.')
-    return screened
+    return screened, summarized
 
 
 def render(packet, sha, config, chunks):
@@ -2132,11 +2158,12 @@ def render(packet, sha, config, chunks):
                  'Related passages are pointers, not a complete list of eligibility rules.')
 
     grouped = {kind: [] for kind in DISPOSITIONS if kind != 'none'}
+    summarized = []
     if patch_source:
         after, screened = patch_household_checks(patch_source, config, base)
         grouped['after'].extend(after)
     else:
-        screened = monthly_household_checks(chunks, config, base, urls['notes'], grouped)
+        screened, summarized = monthly_household_checks(chunks, config, base, urls['notes'], grouped)
     repo_index = None if patch else {}
     changelog = {}
     if input_check:
@@ -2257,6 +2284,11 @@ def render(packet, sha, config, chunks):
             advice = recommendation(symbol, kind, disposition, base, config, excerpt, audience, rf_effect,
                                     action=action, repo_index=repo_index)
         model = '' if patch else f' · model: `{selected}`'
+        if (doc == 'notes' and disposition == 'unknown' and excerpt and not (contexts or action or rf_effect)
+                and any(low <= start + first - 1 <= start + last - 1 <= high for low, high in summarized)):
+            # Keep the exact ledger citation, evidence, and advice; don't quote
+            # the prose again when the household brief already explains it.
+            label, excerpt = 'Summarized in the household checks above', ''
         grouped[disposition].append(f'- **{subject}** — {reference}{model}. '
                                     f'{label}{": “" + excerpt + "”" if excerpt else "."}{extra}\n'
                                     f'  {advice}')
