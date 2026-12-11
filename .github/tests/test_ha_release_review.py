@@ -357,6 +357,148 @@ class FullMonthlyBrief(unittest.TestCase):
                         self.assertIn('external clients and runtime use were not verified', advice)
 
 
+class HouseholdImpact(unittest.TestCase):
+    patch = (
+        '- Fix MQTT losing all subscriptions after a wildcard unsubscribe race '
+        '([@pcc0x] - [#196903]) ([mqtt docs])\r\n\r\n'
+        '[#196903]: https://github.com/home-assistant/core/pull/196903\r\n'
+        '[@pcc0x]: https://github.com/pcc0x\r\n'
+        '[mqtt docs]: https://www.home-assistant.io/integrations/mqtt/\r\n'
+    )
+    receive = 'mqtt:\n  sensor:\n    - state_topic: PRIVATE_TOPIC\n'
+    publish = 'automation:\n  - actions:\n      - action: mqtt.publish\n        data: {topic: PRIVATE_TOPIC}\n'
+
+    def review(self, package, patch_body=None, notes=None):
+        files = {
+            'configuration.yaml': 'recorder:\n  db_url: !secret PRIVATE_URL\n',
+            '.github/ci/external-integrations.json': '{"integrations":[{"domain":"openid","repository":"a/b"}]}',
+            'packages/integrations/demo.yaml': package,
+        }
+
+        def git(*args):
+            return 'packages/integrations/demo.yaml\0' if args[0] == 'ls-tree' else files[args[-1].split(':', 1)[1]]
+
+        def api(path):
+            row = public_api(path)
+            return dict(row, body=patch_body or self.patch) if path.endswith(PATCH) else row
+
+        def raw(path):
+            return notes if notes and '/_posts/' in path else source(path)
+
+        provider = Mock(side_effect=lambda payload: selected_reply(
+            payload, [(item['ref'], 'unknown') for item in prompt(payload)]))
+        with patch.object(r, 'git', side_effect=git):
+            config = r.inventory(SHA)
+        packet, chunks = r.analyse(api, raw, provider, SHA, MONTH if notes else PATCH, config)
+        _, body = r.render(packet, SHA, config, chunks)
+        provider.assert_called_once()
+        for text in (body, json.dumps(provider.call_args.args[0])):
+            self.assertNotIn('PRIVATE_TOPIC', text)
+            self.assertNotIn('PRIVATE_URL', text)
+        self.assertNotIn('packages/integrations/demo.yaml', json.dumps(provider.call_args.args[0]))
+        return body
+
+    def test_patch_links_receiving_and_publishing_to_different_consequences(self):
+        body = self.review(self.receive + self.publish)
+        for text in ('No checked-in YAML edit identified', 'release body L1', 'change #196903',
+                     'demo.yaml#L3', 'demo.yaml#L6', 'normal activity', 'send messages',
+                     'do not establish subscription exposure', 'No occurrence'):
+            self.assertIn(text, body)
+        self.assertLess(body.index('normal activity'), body.index('Custom components'))
+        self.assertNotIn('test instance', body)
+
+    def test_publish_only_or_wrong_schema_does_not_imply_receive(self):
+        body = self.review(self.publish + 'sensor:\n  - state_topic: PRIVATE_TOPIC\n')
+        self.assertIn('do not establish subscription exposure', body)
+        self.assertNotIn('normal activity', body)
+
+    def test_mqtt_receiving_role_requires_a_supported_nonempty_scalar(self):
+        for value in ('null', '!unknown PRIVATE_TOPIC', '42', "''", '{topic: PRIVATE_TOPIC}'):
+            with self.subTest(value=value):
+                body = self.review(self.receive.replace('PRIVATE_TOPIC', value) + self.publish)
+                self.assertNotIn('**MQTT sensor updates**', body)
+                self.assertIn('do not establish subscription exposure', body)
+        self.assertIn('**MQTT sensor updates**', self.review(
+            self.receive.replace('PRIVATE_TOPIC', '!secret PRIVATE_TOPIC')))
+
+    def test_mqtt_alias_cites_the_subscription_key_not_the_value_anchor(self):
+        body = self.review('mqtt:\n  sensor:\n    - name: &topic PRIVATE_TOPIC\n      state_topic: *topic\n')
+        finding = next(line for line in body.splitlines() if '**MQTT sensor updates**' in line)
+        self.assertIn('demo.yaml#L4', finding)
+        self.assertNotIn('demo.yaml#L3', finding)
+        aliased_key = 'label: &field state_topic\nmqtt:\n  sensor:\n    - *field : PRIVATE_TOPIC\n'
+        self.assertNotIn('**MQTT sensor updates**', self.review(aliased_key))
+
+    def test_other_structural_roles_cite_their_declaration_keys(self):
+        text = ('automation:\n  - alias: &kind numeric_state\n    triggers:\n      - trigger: *kind\n'
+                'template:\n  - cover:\n      - name: &name PRIVATE_TOPIC\n        open_tilt_position: *name\n'
+                'recorder:\n  anchor: &url !secret PRIVATE_URL\n  db_url: *url\n'
+                'utility_meter:\n  example:\n    name: &cron PRIVATE_TOPIC\n    cron: *cron\n')
+        self.assertEqual(dict(r.structural_roles(r.compose_config(text))), {
+            'automation.numeric_state_trigger': 4, 'template.cover.tilt_options': 8,
+            'recorder.db_url_secret': 11, 'utility_meter.cron': 15,
+        })
+        cover_call = 'cover.set_cover_tilt_position'
+        cover = r.compose_config(f'automation:\n  - alias: &call {cover_call}\n    actions:\n      - action: *call\n')
+        self.assertEqual(list(r.literal_actions(cover, {cover_call}, key_coordinates={cover_call})), [(cover_call, 4)])
+
+    def test_patch_citation_follows_the_exact_version_and_line(self):
+        tag = '2026.12.3'
+        first = '- Unrelated fix ([@pcc0x] - [#1234])\r\n'
+        notes = first + self.patch + '[#1234]: https://github.com/home-assistant/core/pull/1234\r\n'
+        config = r.Inventory([], roles={'mqtt.sensor.state_topic': [('packages/sensor.yaml', 8)]})
+
+        def api(path):
+            return dict(public_api(path), body=notes) if path.endswith(tag) else public_api(path)
+
+        packet, chunks = r.analyse(api, source, lambda payload: selected_reply(payload, []), SHA, tag, config)
+        _, body = r.render(packet, SHA, config, chunks)
+        finding = next(line for line in body.splitlines() if '**MQTT sensor updates**' in line)
+        self.assertIn(f'releases/tag/{tag}) (release body L2)', finding)
+        self.assertIn('packages/sensor.yaml#L8', finding)
+        self.assertNotIn('2026.12.1', finding)
+
+    def test_ambiguous_patch_keeps_governing_pointer_without_action(self):
+        for source_text in (self.patch.replace('\r\n\r\n', '\r\n  Only for a separately configured path.\r\n\r\n'),
+                            self.patch.replace('core/pull/196903', 'core/pull/196904'),
+                            self.patch.split('\r\n\r\n')[0]):
+            with self.subTest(source_text=source_text):
+                body = self.review(self.receive, patch_body=source_text)
+                self.assertIn('Manual review — unresolved patch applicability', body)
+                self.assertNotIn('normal activity', body)
+
+    def test_monthly_recorder_condition_is_private_and_not_a_required_edit(self):
+        panel = '''{% details "Recorder and SQL" %}
+
+SQLAlchemy, the database library behind the recorder and the SQL integration, now URL-decodes the database name or SQLite file path in a database URL. If a database URL you entered has a `%` followed by two hexadecimal digits in the database name or file path, it is now read as an escaped character: a database named `ha%20db` is now read as `ha db`. To keep using the same database, write the `%` as `%25`, for example `mysql://user:***@host/ha%2520db`. Otherwise Home Assistant connects to a different database, or creates a new, empty SQLite database. Usernames, passwords and the default recorder database are not affected.
+
+([@gjohansson-ST] - [#188514]) ([Recorder documentation]) ([SQL documentation])
+
+[#188514]: https://github.com/home-assistant/core/pull/188514
+[Recorder documentation]: /integrations/recorder/
+[SQL documentation]: /integrations/sql/
+
+{% enddetails %}'''
+        notes = NOTES.replace('## All changes', panel + '\n\n## All changes')
+        with patch.object(r, 'REVIEWED_MONTHLY_HOUSEHOLD_POSTS', {r.digest(notes)}, create=True):
+            body = self.review(self.receive, notes=notes)
+            for text in ('configuration.yaml#L2', 'different or empty database', 'Check the URL privately',
+                         'only if', 'credentials and the default Recorder database are unaffected'):
+                self.assertIn(text, body)
+            recorder_line = notes.splitlines().index(panel.splitlines()[2]) + 1
+            ledger_row = next(line for line in body.splitlines() if line.startswith('- **`recorder`**'))
+            self.assertIn(f'#L{recorder_line}-L{recorder_line}', ledger_row)
+            self.assertIn('Summarized in the household checks above', ledger_row)
+            self.assertNotIn('SQLAlchemy', ledger_row)
+            qualifier = ('The Recorder and SQL item below does not apply to YAML-configured Recorder '
+                         'instances; do not edit their database URL.')
+            for changed in (notes.replace(panel, qualifier + '\n\n' + panel),
+                            notes.replace('Usernames, passwords', qualifier + ' Usernames, passwords')):
+                body = self.review(self.receive, notes=changed)
+                self.assertNotIn('Check the URL privately', body)
+                self.assertIn('Official monthly release notes', body)
+
+
 class UpgradeBrief(unittest.TestCase):
     def assert_owntracks_pointer(self, body, item):
         pointer = re.search(r'Literal `mqtt\.publish` action references in checked-in YAML: (R\d+)\.', item)
