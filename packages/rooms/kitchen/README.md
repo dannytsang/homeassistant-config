@@ -171,7 +171,7 @@ Power-user note: the timer event automation listens for both cooker and table di
 |------------|----------|
 | `Kitchen: Using Power From The Grid` | When grid power rises above 100 W, kitchen motion is on, RGB lights are off, and battery conditions match, turns RGB pink or pulses pink. |
 | `Kitchen: Stops using Power From The Grid` | When grid power drops below 100 W and both kitchen RGB lights are on while the front door is closed, turns the RGB lights off. |
-| `Kitchen: Smoke Alarm` | Takes a camera snapshot, announces an urgent warning, sends the snapshot to the home log, and starts `timer.check_smoke_alarms`. |
+| `Kitchen: Smoke Alarm` | Takes a camera snapshot, announces an urgent warning, sends the snapshot to the home log, starts `timer.check_smoke_alarms`, and sends the captured image for an independent Ollama assessment via `script.analyse_smoke_alarm_image`. |
 | `Kitchen: Paper Draw Opened` | Sends a direct notification when `binary_sensor.kitchen_paper_draw_contact` opens. |
 | `Kitchen: Alarm Armed Home Mode & Motion Detected` | Logs kitchen motion while the house alarm is armed home and `group.jd_computer` is off. |
 

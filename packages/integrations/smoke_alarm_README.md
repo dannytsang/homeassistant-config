@@ -85,3 +85,7 @@ flowchart TD
 | Heating did not turn off | Check `script.set_central_heating_to_off`; this package only calls the script. |
 | Hot-water behavior is unexpected | Check `script.check_and_run_hot_water`; this package does not define that script's internal behavior. |
 | Duplicate hazard ignored | Automations run in `single` mode, so a second trigger can be ignored while the first run is still active. |
+
+## Smoke image assessment
+
+Each Nest Protect smoke trigger also starts `script.analyse_smoke_alarm_image` independently to capture the matching camera and send an Ollama assessment of visible threats, possible false-positive causes, and uncertainty. Existing notifications and heating/hot-water actions do not wait for analysis. CO triggers keep their existing response. See the [central smoke package](../smoke_alarms_README.md#scriptanalyse_smoke_alarm_image) for provider requirements and validation.

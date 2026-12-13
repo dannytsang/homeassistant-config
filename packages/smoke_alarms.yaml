@@ -18,7 +18,7 @@ script:
     alias: Check Smoke Alarms
     sequence:
       - repeat:
-          for_each: "{{ state_attr('binary_sensor.smoke_alarms', 'entity_id') }}"
+          for_each: "{{ state_attr('binary_sensor.smoke_alarms', 'entity_id') | default([], true) }}"
           sequence:
             - if:
                 - condition: template
@@ -36,9 +36,14 @@ script:
                             entity_id: camera.kitchen_high_resolution_channel
                           data:
                             filename: "{{ states('input_text.camera_external_folder_path') }}/kitchen/{{ file_name }}"
-                        - variables:
-                            alarming: >-
-                              {{ alarming + [{"entity_id": repeat.item, "file_path": states('input_text.camera_external_folder_path') ~ '/kitchen/' ~ file_name, "state": states(repeat.item)}] }}
+                        - action: script.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: script.analyse_smoke_alarm_image
+                          data:
+                            variables:
+                              alarm_entity: "{{ repeat.item }}"
+                              file_path: "{{ states('input_text.camera_external_folder_path') }}/kitchen/{{ file_name }}"
                     - conditions:
                         - condition: template
                           value_template: "{{ repeat.item == 'binary_sensor.nest_protect_living_room_smoke_status' }}"
@@ -48,9 +53,14 @@ script:
                             entity_id: camera.living_room_high_resolution_channel
                           data:
                             filename: "{{ states('input_text.camera_external_folder_path') }}/lounge/{{ file_name }}"
-                        - variables:
-                            alarming: >-
-                              {{ alarming + [{"entity_id": repeat.item, "file_path": states('input_text.camera_external_folder_path') ~ '/lounge/' ~ file_name, "state": states(repeat.item)}] }}
+                        - action: script.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: script.analyse_smoke_alarm_image
+                          data:
+                            variables:
+                              alarm_entity: "{{ repeat.item }}"
+                              file_path: "{{ states('input_text.camera_external_folder_path') }}/lounge/{{ file_name }}"
                     - conditions:
                         - condition: template
                           value_template: "{{ repeat.item == 'binary_sensor.nest_protect_office_smoke_status' }}"
@@ -60,9 +70,14 @@ script:
                             entity_id: camera.office_high_resolution_channel
                           data:
                             filename: "{{ states('input_text.camera_external_folder_path') }}/office/{{ file_name }}"
-                        - variables:
-                            alarming: >-
-                              {{ alarming + [{"entity_id": repeat.item, "file_path": states('input_text.camera_external_folder_path') ~ '/office/' ~ file_name, "state": states(repeat.item)}] }}
+                        - action: script.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: script.analyse_smoke_alarm_image
+                          data:
+                            variables:
+                              alarm_entity: "{{ repeat.item }}"
+                              file_path: "{{ states('input_text.camera_external_folder_path') }}/office/{{ file_name }}"
                     - conditions:
                         - condition: template
                           value_template: "{{ repeat.item == 'binary_sensor.nest_protect_upstairs_smoke_status' }}"
@@ -72,9 +87,14 @@ script:
                             entity_id: camera.stairs_high_resolution_channel
                           data:
                             filename: "{{ states('input_text.camera_external_folder_path') }}/stairs/{{ file_name }}"
-                        - variables:
-                            alarming: >-
-                              {{ alarming + [{"entity_id": repeat.item, "file_path": states('input_text.camera_external_folder_path') ~ '/stairs/' ~ file_name, "state": states(repeat.item)}] }}
+                        - action: script.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: script.analyse_smoke_alarm_image
+                          data:
+                            variables:
+                              alarm_entity: "{{ repeat.item }}"
+                              file_path: "{{ states('input_text.camera_external_folder_path') }}/stairs/{{ file_name }}"
                   default: []
       - if:
           - condition: template
@@ -118,3 +138,77 @@ script:
             data:
               duration: "00:01:00"
     mode: single
+
+  analyse_smoke_alarm_image:
+    alias: Analyse Smoke Alarm Image
+    description: Assess smoke-alarm snapshots with Ollama without controlling the alarm response.
+    fields:
+      alarm_entity:
+        description: Smoke sensor that triggered the snapshot.
+        required: true
+        selector:
+          entity:
+            domain: binary_sensor
+      file_path:
+        description: Existing snapshot path; omitted for initial Nest Protect alarms.
+        selector:
+          text:
+    sequence:
+      - variables:
+          cameras:
+            binary_sensor.nest_protect_living_room_smoke_status:
+              entity: camera.living_room_high_resolution_channel
+              folder: lounge
+            binary_sensor.nest_protect_office_smoke_status:
+              entity: camera.office_high_resolution_channel
+              folder: office
+            binary_sensor.nest_protect_upstairs_smoke_status:
+              entity: camera.stairs_high_resolution_channel
+              folder: stairs
+          alarm_area: "{{ area_name(alarm_entity) | default(state_attr(alarm_entity, 'friendly_name'), true) | default(alarm_entity, true) }}"
+          snapshot_path: "{{ file_path | default('', true) }}"
+          analysis: {}
+      - if:
+          - condition: template
+            value_template: "{{ snapshot_path == '' }}"
+        then:
+          - variables:
+              snapshot_path: >-
+                {{ states('input_text.camera_external_folder_path') }}/{{ cameras[alarm_entity].folder }}/{{ now().strftime('%Y-%m-%d %H.%M.%S') }}.jpg
+          - action: camera.snapshot
+            target:
+              entity_id: "{{ cameras[alarm_entity].entity }}"
+            data:
+              filename: "{{ snapshot_path }}"
+      - action: llmvision.image_analyzer
+        continue_on_error: true
+        data:
+          provider: 01JXQRYTF7X02Z8WVKVGD97Z13
+          model: qwen3.8:27b
+          max_tokens: 350
+          target_width: 1920
+          temperature: 0.1
+          include_filename: false
+          image_file: "{{ snapshot_path }}"
+          message: >-
+            A smoke alarm has activated in {{ alarm_area }}. Assess this snapshot
+            for visible threats: flames, smoke, haze, burning objects, and people
+            potentially in danger. Describe only visible evidence. Consider possible
+            false-alarm causes such as cooking steam, but label them as possibilities
+            only when supported by visible evidence. Report: threats observed;
+            possible false-positive causes; uncertainty or visibility limitations.
+            If nothing is visible, say no visible evidence and that a real fire
+            cannot be ruled out. A camera image cannot detect carbon monoxide or
+            confirm that an alarm is false. Never advise ignoring or silencing the
+            alarm. Keep the assessment concise.
+        response_variable: analysis
+      - action: script.send_direct_notification
+        data:
+          title: "Smoke alarm image assessment: {{ alarm_area }}"
+          message: >-
+            {{ (analysis | default({}, true)).get('response_text', '') | default('Image analysis unavailable; check the alarm area immediately.', true) }}
+            AI assessment only; the smoke alarm remains authoritative.
+          priority: high
+          suppress_if_quiet: false
+    mode: parallel
+    max: 8
