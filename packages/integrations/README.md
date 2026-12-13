@@ -61,7 +61,7 @@ Each package's README is its implementation guide. The source YAML is linked bes
 | **[Alexa](alexa.yaml)** | 2 scripts | [README](alexa_README.md) |
 | **[Chromecast](chromecast.yaml)** | 1 automation, 1 script | [README](chromecast_README.md) |
 | **[LG](lg.yaml)** | 4 automations | [README](lg_README.md) |
-| **[OpenDisplay](opendisplay.yaml)** | 1 automation | [README](opendisplay_README.md) |
+| **[OpenDisplay](opendisplay.yaml)** | 2 automations | [README](opendisplay_README.md) |
 | **[Spotify](spotify.yaml)** | 1 automation | [README](spotify_README.md) |
 
 ## Household & Appliances

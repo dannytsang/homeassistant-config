@@ -906,6 +906,273 @@ automation:
     mode: single
     max_exceeded: silent
 
+  - id: "1797166821000"
+    alias: "^OpenDisplay: reTerminal T0002 Home Summary"
+    description: Household summary for the 800 × 480 reTerminal in landscape.
+    trace:
+      stored_traces: 10
+    variables:
+      display_device_id: 8ae193b1560783edbbe914636c4acadc
+    triggers:
+      - trigger: homeassistant
+        event: start
+        id: startup
+      - trigger: time_pattern
+        minutes: "/30"
+        id: scheduled_refresh
+      - trigger: state
+        entity_id: zone.home
+        to: null
+        id: people_home_changed
+    actions:
+      - action: calendar.get_events
+        continue_on_error: true
+        target:
+          entity_id:
+            - calendar.family
+            - calendar.tsang_children
+        data:
+          start_date_time: "{{ (now() - timedelta(days=1)).isoformat() }}"
+          duration: "96:00:00"
+        response_variable: calendars
+      - action: weather.get_forecasts
+        continue_on_error: true
+        target:
+          entity_id: weather.home
+        data:
+          type: daily
+        response_variable: forecasts
+      - action: script.opendisplay_common_data
+        data:
+          battery_entity: >-
+            {{ expand(device_entities(display_device_id) | select('match', '^sensor[.]') | list)
+               | selectattr('attributes.device_class', 'defined')
+               | selectattr('attributes.device_class', 'eq', 'battery')
+               | map(attribute='entity_id') | first | default('') }}
+          weather_entity: weather.home
+          temperature_entity: sensor.gw2000a_outdoor_temperature
+        response_variable: display_common
+      - variables:
+          render_date: "{{ now().strftime('%a %-d %b %Y') }}"
+          weather_icons:
+            clear-night: weather-night
+            cloudy: weather-cloudy
+            fog: weather-fog
+            hail: weather-hail
+            lightning: weather-lightning
+            lightning-rainy: weather-lightning-rainy
+            partlycloudy: weather-partly-cloudy
+            pouring: weather-pouring
+            rainy: weather-rainy
+            snowy: weather-snowy
+            snowy-rainy: weather-snowy-rainy
+            sunny: weather-sunny
+            windy: weather-windy
+            windy-variant: weather-windy-variant
+            exceptional: alert-outline
+          weather_colors:
+            hail: blue
+            lightning: red
+            lightning-rainy: red
+            pouring: blue
+            rainy: blue
+            snowy: blue
+            snowy-rainy: blue
+          daily_weather: >-
+            {{ (forecasts | default({}, true)).get('weather.home', {}).get('forecast') | default([], true) }}
+          weather_elements: >-
+            {%- set today = now().date() -%}
+            {%- set daily = namespace(today={}, future=[]) -%}
+            {%- for day in daily_weather -%}
+              {%- set date = as_datetime(day.datetime | default(none), none) -%}
+              {%- if date is not none -%}
+                {%- set local_date = as_local(date).date() -%}
+                {%- if local_date == today -%}
+                  {%- set daily.today = day -%}
+                {%- elif local_date > today -%}
+                  {%- set daily.future = daily.future + [(local_date, day)] -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- set unit = state_attr('weather.home', 'temperature_unit') | default('°C', true) -%}
+            {%- set wind_unit = state_attr('weather.home', 'wind_speed_unit') | default('mph', true) -%}
+            {%- macro high_low(day) -%}
+              {%- set high = day.get('temperature') | float(none) -%}
+              {%- set low = day.get('templow') | float(none) -%}
+              {{ '—' if high is none else high | round | int }} / {{ '—' if low is none else (low | round | int | string) ~ unit }}
+            {%- endmacro -%}
+            {%- macro wind(value) -%}
+              {%- set speed = value | float(none) -%}
+              Wind {{ '—' if speed is none else (speed | round | int | string) ~ ' ' ~ wind_unit }}
+            {%- endmacro -%}
+            {%- set condition = display_common.weather_condition -%}
+            {%- set condition_label = {'partlycloudy': 'Partly cloudy', 'clear-night': 'Clear night'}.get(condition, condition | replace('-', ' ') | capitalize) -%}
+            {%- set temperature = display_common.temperature | round(1) | string ~ display_common.temperature_unit if has_value('sensor.gw2000a_outdoor_temperature') else '—' -%}
+            {%- set elements = namespace(items=[
+              {'type': 'icon', 'value': 'mdi:' ~ weather_icons.get(condition, 'weather-cloudy'), 'x': 170, 'y': 29, 'size': 52, 'color': weather_colors.get(condition, 'black')},
+              {'type': 'text', 'value': temperature, 'x': 229, 'y': 16, 'size': 36},
+              {'type': 'text', 'value': condition_label, 'x': 230, 'y': 57, 'size': 17},
+              {'type': 'text', 'value': 'H/L ' ~ high_low(daily.today), 'x': 230, 'y': 79, 'size': 15, 'color': 'blue'},
+              {'type': 'text', 'value': wind(state_attr('weather.home', 'wind_speed')), 'x': 230, 'y': 99, 'size': 14}
+            ]) -%}
+            {%- for date, day in (daily.future | sort(attribute=0))[:4] -%}
+              {%- set x = 434 + loop.index0 * 100 -%}
+              {%- set condition = day.condition | default('') -%}
+              {%- set elements.items = elements.items + [
+                {'type': 'icon', 'value': 'mdi:' ~ weather_icons.get(condition, 'weather-cloudy'), 'x': x - 19, 'y': 14, 'size': 38, 'color': weather_colors.get(condition, 'black')},
+                {'type': 'text', 'value': date.strftime('%a %-d'), 'x': x, 'y': 57, 'size': 16, 'anchor': 'mt'},
+                {'type': 'text', 'value': high_low(day), 'x': x, 'y': 79, 'size': 13, 'anchor': 'mt', 'color': 'blue'},
+                {'type': 'text', 'value': wind(day.get('wind_speed')), 'x': x, 'y': 99, 'size': 13, 'anchor': 'mt'}
+              ] -%}
+            {%- else -%}
+              {%- set elements.items = elements.items + [{'type': 'text', 'value': 'Forecast unavailable', 'x': 434, 'y': 57, 'size': 16}] -%}
+            {%- endfor -%}
+            {{ elements.items }}
+          status_elements: >-
+            {%- set door = states('lock.front_door') -%}
+            {%- set alarm = states('alarm_control_panel.house_alarm') -%}
+            {%- set openings = states('binary_sensor.external_doors_and_windows') -%}
+            {%- set members = state_attr('binary_sensor.external_doors_and_windows', 'entity_id') | default([], true) -%}
+            {%- set open_count = expand(members) | selectattr('state', 'eq', 'on') | list | count -%}
+            {%- set people = states('zone.home') | int(none) -%}
+            {%- set current = state_attr('climate.hive_receiver_heat', 'current_temperature') | float(none) -%}
+            {%- set target = state_attr('climate.hive_receiver_heat', 'temperature') | float(none) -%}
+            {%- set unit = state_attr('climate.hive_receiver_heat', 'temperature_unit') | default('°C', true) -%}
+            {%- set current_label = '—' if current is none else current | round(1) | string -%}
+            {%- set target_label = '—' if target is none else target | round(1) | string ~ unit -%}
+            {%- set heating = current_label ~ (unit if target is none and current is not none else '') ~ ' to ' ~ target_label -%}
+            {%- set entries = [
+              ('Front door', 'lock' if door == 'locked' else 'lock-open-variant' if door == 'unlocked' else 'lock-question', door | replace('_', ' ') | capitalize, 'green' if door == 'locked' else 'red' if door == 'unlocked' else 'black'),
+              ('House alarm', 'shield-lock' if alarm.startswith('armed') else 'shield-alert' if alarm == 'triggered' else 'shield-outline', alarm | replace('_', ' ') | capitalize, 'red' if alarm.startswith('armed') or alarm == 'triggered' else 'green' if alarm == 'disarmed' else 'black'),
+              ('Openings', 'door-open' if openings == 'on' else 'door-closed', open_count ~ ' open' if openings in ['on', 'off'] and members else 'Open' if openings == 'on' else '0 open' if openings == 'off' else '—', 'red' if openings == 'on' else 'green' if openings == 'off' else 'black'),
+              ('People home', 'account-multiple', people if people is not none else '—', 'green' if people else 'black'),
+              ('Heating', 'radiator', heating, 'red' if is_state_attr('climate.hive_receiver_heat', 'hvac_action', 'heating') else 'black')
+            ] -%}
+            {%- set elements = namespace(items=[]) -%}
+            {%- for label, icon, value, color in entries -%}
+              {%- set x = 16 + loop.index0 * 143 + (14 if loop.last else 0) -%}
+              {%- set elements.items = elements.items + [
+                {'type': 'icon', 'value': 'mdi:' ~ icon, 'x': x, 'y': 139, 'size': 25, 'color': color},
+                {'type': 'text', 'value': label, 'x': x + 33, 'y': 134, 'size': 15, 'color': 'blue'},
+                {'type': 'text', 'value': value | string, 'x': x + 33, 'y': 155, 'size': 17, 'max_width': 105 if not loop.last else 149, 'truncate': true}
+              ] -%}
+            {%- endfor -%}
+            {%- if is_state('media_player.spotify_danny', 'playing') -%}
+              {%- set title = state_attr('media_player.spotify_danny', 'media_title') | default('Spotify', true) -%}
+              {%- set artist = state_attr('media_player.spotify_danny', 'media_artist') | default('', true) -%}
+              {%- set track = (title ~ (' · ' ~ artist if artist else '')).split() | join(' ') -%}
+              {%- set elements.items = elements.items + [
+                {'type': 'icon', 'value': 'mdi:spotify', 'x': 16, 'y': 182, 'size': 20, 'color': 'green'},
+                {'type': 'text', 'value': track, 'x': 43, 'y': 184, 'size': 15, 'max_width': 740, 'truncate': true}
+              ] -%}
+            {%- endif -%}
+            {{ elements.items }}
+          agenda_elements: >-
+            {%- set snapshot = now() -%}
+            {%- set result = calendars | default({}, true) -%}
+            {%- set family = result.get('calendar.family', {}).get('events') | default([], true) -%}
+            {%- set children = result.get('calendar.tsang_children', {}).get('events') | default([], true) -%}
+            {%- set agenda = namespace(items=[]) -%}
+            {%- for event in family + children -%}
+              {%- set start = as_datetime(event.start | default(none), none) -%}
+              {%- set end = as_datetime(event.end | default(none), none) -%}
+              {%- if start is not none and end is not none and as_timestamp(as_local(end)) > as_timestamp(snapshot) -%}
+                {%- set start = as_local(start) -%}
+                {%- set end = as_local(end) -%}
+                {%- set active = as_timestamp(start) <= as_timestamp(snapshot) -%}
+                {%- set time = 'All day' if event.start | length == 10 else start.strftime('%H:%M') ~ '–' ~ end.strftime('%H:%M') -%}
+                {%- set title = (event.summary | default('Untitled event', true)).split() | join(' ') -%}
+                {%- set agenda.items = agenda.items + [{'start': as_timestamp(start), 'day': 'Now' if active else start.strftime('%a %-d'), 'time': time, 'title': title, 'active': active}] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- set elements = namespace(items=[]) -%}
+            {%- for event in (agenda.items | sort(attribute='start'))[:6] -%}
+              {%- set y = 252 + loop.index0 * 31 -%}
+              {%- set elements.items = elements.items + [
+                {'type': 'text', 'value': event.day, 'x': 16, 'y': y, 'size': 17, 'color': 'red' if event.active else 'blue'},
+                {'type': 'text', 'value': event.time, 'x': 102, 'y': y, 'size': 16, 'color': 'red' if event.active else 'black'},
+                {'type': 'text', 'value': event.title, 'x': 212, 'y': y, 'size': 17, 'max_width': 269, 'truncate': true, 'color': 'red' if event.active else 'black'}
+              ] -%}
+            {%- else -%}
+              {%- set message = 'No upcoming events' if result else 'Calendar unavailable' -%}
+              {%- set elements.items = [{'type': 'text', 'value': message, 'x': 16, 'y': 252, 'size': 17}] -%}
+            {%- endfor -%}
+            {{ elements.items }}
+          energy_elements: >-
+            {%- macro watts(entity) -%}
+              {%- set value = states(entity) | float(0) -%}
+              {{ value * 1000 if is_state_attr(entity, 'unit_of_measurement', 'kW') else value }}
+            {%- endmacro -%}
+            {%- set solar = watts('sensor.growatt_sph_pv_power') | float > 100 -%}
+            {%- set importing = watts('sensor.house_grid_import_power') | float > 100 -%}
+            {%- set exporting = watts('sensor.house_grid_export_power') | float > 100 -%}
+            {%- set charging = watts('sensor.growatt_battery_charge_power') | float > 100 -%}
+            {%- set discharging = watts('sensor.growatt_battery_discharge_power') | float > 100 -%}
+            {%- set flows = [
+              ('Solar', 'solar-power', 'sensor.growatt_sph_pv_energy', 'sensor.growatt_sph_pv_power', 'sensor.opendisplay_solar_energy_peak', 'green', 'up' if solar else 'right', 'green' if solar else 'black'),
+              ('Home use', 'home-lightning-bolt', 'sensor.growatt_sph_load_energy', 'sensor.growatt_sph_load_power', 'sensor.opendisplay_home_energy_peak', 'blue', '', 'black'),
+              ('Grid export', 'transmission-tower', 'sensor.growatt_sph_grid_energy_out', 'sensor.house_grid_import_power', 'sensor.opendisplay_grid_export_peak', 'red', 'up' if importing else 'down' if exporting else 'right', 'red' if importing else 'green' if exporting else 'black')
+            ] -%}
+            {%- set elements = namespace(items=[]) -%}
+            {%- for label, icon, energy, power, peak, color, direction, arrow_color in flows -%}
+              {%- set y = 251 + loop.index0 * 49 -%}
+              {%- set daily = states(energy) | float(none) -%}
+              {%- set daily = daily / 1000 if daily is not none and is_state_attr(energy, 'unit_of_measurement', 'Wh') else daily -%}
+              {%- set total = '—' if daily is none else (daily | round(1) | string) ~ ' kWh' -%}
+              {%- set peak_value = states(peak) | float(none) -%}
+              {%- set peak_unit = state_attr(peak, 'unit_of_measurement') | default(state_attr(power, 'unit_of_measurement'), true) -%}
+              {%- set peak_watts = peak_value * 1000 if peak_value is not none and peak_unit == 'kW' else peak_value if peak_unit == 'W' else none -%}
+              {%- set peak_label = '—' if peak_watts is none else ((peak_watts / 1000) | round(1) | string ~ ' kW') if peak_watts >= 1000 else (peak_watts | round | int | string ~ ' W') -%}
+              {%- set elements.items = elements.items + [
+                {'type': 'icon', 'value': 'mdi:' ~ icon, 'x': 508, 'y': y - 2, 'size': 19, 'color': color},
+                {'type': 'text', 'value': label ~ ' · ' ~ total, 'x': 534, 'y': y, 'size': 14, 'max_width': 161, 'truncate': true},
+                {'type': 'text', 'value': 'Peak ' ~ peak_label, 'x': 784, 'y': y + 1, 'size': 13, 'anchor': 'rt', 'color': color},
+                {'type': 'plot', 'x_start': 534, 'y_start': y + 21, 'x_end': 783, 'y_end': y + 42, 'duration': 86400, 'low': 0, 'visible': is_number(states(power)), 'data': [{'entity': power, 'color': color, 'width': 2}]}
+              ] -%}
+              {%- if direction -%}
+                {%- set elements.items = elements.items + [{'type': 'icon', 'value': 'mdi:arrow-' ~ direction ~ '-bold', 'x': 509, 'y': y + 20, 'size': 16, 'color': arrow_color}] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- set battery = states('sensor.growatt_sph_battery_state_of_charge') | float(none) -%}
+            {%- set level = [0, [battery | float(0) | round | int, 100] | min] | max -%}
+            {%- set runtime = state_attr('sensor.battery_charge_remaining_hours', 'duration') | default('—', true) -%}
+            {%- set direction = 'up' if charging else 'down' if discharging else 'right' -%}
+            {{ elements.items + [
+              {'type': 'icon', 'value': 'mdi:battery', 'x': 508, 'y': 397, 'size': 19},
+              {'type': 'text', 'value': 'Home battery', 'x': 534, 'y': 399, 'size': 15},
+              {'type': 'icon', 'value': 'mdi:arrow-' ~ direction ~ '-bold', 'x': 680, 'y': 398, 'size': 16, 'color': 'green' if charging else 'red' if discharging else 'black'},
+              {'type': 'progress_bar', 'x_start': 534, 'y_start': 421, 'x_end': 630, 'y_end': 442, 'progress': level, 'fill': 'yellow', 'background': 'white', 'outline': 'black', 'width': 1, 'show_percentage': false},
+              {'type': 'text', 'value': '—' if battery is none else level ~ '%', 'x': 582, 'y': 431, 'size': 14, 'anchor': 'mm'},
+              {'type': 'text', 'value': 'Runtime · ' ~ runtime, 'x': 640, 'y': 425, 'size': 13, 'max_width': 144, 'truncate': true}
+            ] }}
+          frame_elements: >-
+            {%- set battery = display_common.battery | int(none) -%}
+            {%- set battery_color = 'black' if battery is none else 'red' if battery <= 20 else 'blue' if battery <= 50 else 'green' -%}
+            {{ [
+              {'type': 'dlimg', 'url': '/config/media/house-of-tsang-logo.png', 'x': 16, 'y': 9, 'xsize': 140, 'ysize': 75, 'resize_method': 'contain'},
+              {'type': 'text', 'value': render_date, 'x': 16, 'y': 91, 'size': 18},
+              {'type': 'line', 'x_start': 16, 'x_end': 784, 'y_start': 120, 'y_end': 120, 'fill': 'black', 'width': 1},
+              {'type': 'line', 'x_start': 16, 'x_end': 784, 'y_start': 211, 'y_end': 211, 'fill': 'black', 'width': 1},
+              {'type': 'line', 'x_start': 494, 'x_end': 494, 'y_start': 224, 'y_end': 442, 'fill': 'black', 'width': 1},
+              {'type': 'text', 'value': 'Family calendar', 'x': 16, 'y': 223, 'size': 20, 'color': 'blue'},
+              {'type': 'text', 'value': 'Energy today', 'x': 508, 'y': 223, 'size': 20, 'color': 'blue'},
+              {'type': 'text', 'value': '24 h power history', 'x': 784, 'y': 227, 'size': 13, 'anchor': 'rt'},
+              {'type': 'line', 'x_start': 16, 'x_end': 784, 'y_start': 452, 'y_end': 452, 'fill': 'black', 'width': 1},
+              {'type': 'text', 'value': 'Updated · ' ~ display_common.updated, 'x': 690, 'y': 460, 'size': 13, 'anchor': 'rt', 'color': 'blue'},
+              {'type': 'icon', 'value': 'mdi:battery-unknown' if battery is none else 'mdi:battery', 'x': 710, 'y': 458, 'size': 16, 'color': battery_color},
+              {'type': 'text', 'value': '—' if battery is none else battery ~ '%', 'x': 735, 'y': 460, 'size': 13, 'color': battery_color}
+            ] }}
+      - action: opendisplay.drawcustom
+        target:
+          device_id: "{{ display_device_id }}"
+        data:
+          background: white
+          rotate: 0
+          refresh_type: full
+          payload: "{{ frame_elements + weather_elements + status_elements + agenda_elements + energy_elements }}"
+    mode: single
+    max_exceeded: silent
+
 script:
   opendisplay_common_data:
     alias: "OpenDisplay: Common data"
@@ -922,7 +1189,7 @@ script:
       - variables:
           common_data:
             updated: "{{ now().strftime('%a %-d %b · %H:%M') }}"
-            battery: "{{ (states(battery_entity) | float | round(0) | int) if is_number(states(battery_entity)) else 'unknown' }}"
+            battery: "{{ (states(battery_entity) | float | round(0) | int) if battery_entity and is_number(states(battery_entity)) else 'unknown' }}"
             weather_condition: "{{ states(weather_entity) }}"
             temperature: "{{ states(temperature_entity) | float(0) }}"
             temperature_unit: "{{ state_attr(temperature_entity, 'unit_of_measurement') | default('°C', true) }}"
