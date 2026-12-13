@@ -41,7 +41,7 @@ The 800 × 480 landscape layout retains the logo and date, current weather and f
 | `weather.home` | Current weather condition, unit, and daily high/low forecasts. |
 | `sensor.gw2000a_outdoor_temperature` | Current outdoor temperature and unit. |
 | `sensor.stairs_odb09b18_battery` | E1004 battery percentage. |
-| reTerminal T0002 battery sensor | The reTerminal automation looks up the battery sensor attached to that device. The footer displays `—` when the sensor is missing or unavailable. |
+| `sensor.bathroom_bathroom_battery` | reTerminal T0002 battery percentage. The footer displays `—` when the sensor is missing or unavailable. |
 | `media_player.spotify_danny` | Current Spotify track and artist, shown only while music is playing. |
 | `calendar.family` and `calendar.tsang_children` | Family and children's events in both displays' agendas. |
 | `lock.front_door` / `alarm_control_panel.house_alarm` | Front-door lock and house-alarm state. |
