@@ -17,7 +17,7 @@ The display shows:
 - The next eight family and children events grouped by blue date headings, with aligned start-time, end-time, and title columns; concurrent active events appear together under their date heading in one red outline box.
 - Today's solar generation, household consumption, grid export, and home-battery state of charge, with live solar, battery, and grid-flow arrows, compact 24-hour power-history lines, and peak-power labels above each line.
 
-The 1200 × 1600 E1004 canvas is rotated 90° counter-clockwise for its landscape mounting. It uses blue, green, and red for labels and state meaning; the less-legible yellow is reserved for weather, active lights, and battery level, with black edging on yellow status icons. Energy totals use kWh and the battery is shown as a yellow charge gauge.
+The 1200 × 1600 E1004 uses `rotate: 90` for its landscape mounting. It uses blue, green, and red for labels and state meaning; the less-legible yellow is reserved for weather, active lights, and battery level, with black edging on yellow status icons. Energy totals use kWh and the battery is shown as a yellow charge gauge.
 
 The display refreshes when Home Assistant starts, every 30 minutes, or when the people-home count changes. The automation uses `single` mode so an e-paper transfer is never interrupted by a competing refresh.
 
@@ -29,7 +29,7 @@ The 800 × 480 landscape layout retains the logo and date, current weather and f
 
 | Automation | ID | Trigger | Action |
 |------------|----|---------|--------|
-| `OpenDisplay: Home Summary` | `1769277054493` | Home Assistant start, every 30 minutes, or a people-home count change | Gets a time window covering current and next-72-hour calendar events, then calls `opendisplay.drawcustom` with a 90° counter-clockwise rotation. |
+| `OpenDisplay: Home Summary` | `1769277054493` | Home Assistant start, every 30 minutes, or a people-home count change | Gets a time window covering current and next-72-hour calendar events, then calls `opendisplay.drawcustom` with `rotate: 90`. |
 | `^OpenDisplay: reTerminal T0002 Home Summary` | `1797166821000` | Home Assistant start, every 30 minutes, or a change to the count in `zone.home` | Gets the same calendar and weather data and draws a full refresh in the device's default landscape orientation. |
 
 ### Dependencies
@@ -64,4 +64,4 @@ Create a separate automation for the new device, with its own triggers, `opendis
 | Weather or outdoor temperature is unavailable | Check `weather.home` and `sensor.gw2000a_outdoor_temperature` in Developer Tools. |
 | Energy arrow or peak label is unexpected | In the automation trace, inspect the E1004's `render_*` variables or the reTerminal's `energy_elements` before `opendisplay.drawcustom`. The grid chart and peak use grid import power. |
 
-*Last updated: 2026-12-13*
+*Last updated: 2026-12-14*
