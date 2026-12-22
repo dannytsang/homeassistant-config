@@ -89,7 +89,7 @@ script:
               - high
               - critical
       suppress_if_quiet:
-        description: "If quiet hours are on, avoid push; fall back to persistent"
+        description: "Suppress routine messages from children's bedtime until 07:30. Set to false to bypass quiet hours."
         default: true
         example: "true"
         selector:
@@ -102,49 +102,23 @@ script:
           persons: >-
             {{ people|default(namespace(entity_id=['person.danny', 'person.terina', 'person.leo', 'person.ashlee']), true) }}
       - if:
-          - condition: time
-            after: input_datetime.childrens_bed_time
-            before: "07:30:00"
           - or:
-              - and:
-                  - condition: time
-                    after: input_datetime.childrens_bed_time
-                    before: "07:30:00"
-                  - alias: "Quiet time is ON and suppress_if_quiet is FALSE"
-                    and:
-                      - condition: time
-                        after: input_datetime.childrens_bed_time
-                        before: "07:30:00"
-                      - condition: template
-                        value_template: "{{ not v_suppress_if_quiet }}"
-              - and:
-                  - condition: time
-                    after: input_datetime.childrens_bed_time
-                    before: "07:30:00"
-                  - alias: "Quiet time is ON but message contains bypass keyword"
-                    and:
-                      - condition: state
-                        entity_id: schedule.notification_quiet_time
-                        state: "on"
-                      - condition: template
-                        value_template: >
-                          {%- set keywords = ['emergency', 'fire', 'gas', 'water', 'leak', 'intruder', 'alarm', 'breach', 'danger', 'alert', 'critical', 'urgent'] %}
-                          {%- for keyword in keywords %}
-                            {%- if keyword.lower() in message.lower() %}
-                              true
-                            {%- endif %}
-                          {%- endfor %}
-              - and:
-                  - condition: time
-                    after: input_datetime.childrens_bed_time
-                    before: "07:30:00"
-                  - alias: "Quiet time is ON and priority is NOT 'normal'"
-                    and:
-                      - condition: time
-                        after: input_datetime.childrens_bed_time
-                        before: "07:30:00"
-                      - condition: template
-                        value_template: "{{ v_priority != 'normal' }}"
+              - alias: Outside quiet hours
+                condition: time
+                after: "07:30:00"
+                before: input_datetime.childrens_bed_time
+              - alias: Caller allows delivery during quiet hours
+                condition: template
+                value_template: "{{ not v_suppress_if_quiet }}"
+              - alias: High or critical priority
+                condition: template
+                value_template: "{{ v_priority in ['high', 'critical'] }}"
+              - alias: Message contains a bypass keyword
+                condition: template
+                value_template: >-
+                  {{ message | default('', true) | string is search(
+                    'emergency|fire|gas|water|leak|intruder|alarm|breach|danger|alert|critical|urgent|smoke|carbon monoxide',
+                    ignorecase=true) }}
         then:
           - variables:
               # Get people's preferred messaging platform

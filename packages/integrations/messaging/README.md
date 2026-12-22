@@ -23,7 +23,7 @@ For non-technical users, the important behavior is:
 |------|--------------|
 | Home log | `script.send_to_home_log` writes household status messages to the configured Discord home-log channels when the log level allows it. |
 | Direct messages | `script.send_direct_notification` sends person-targeted alerts through each person's configured preferred platforms. |
-| Quiet-time filtering | Direct text notifications only send during the configured bedtime window when the YAML's quiet-time conditions allow it. Important messages can bypass the filter. |
+| Quiet-time filtering | Routine direct texts can be sent from 07:30 until children's bedtime. Urgent messages and explicit overrides can also pass during quiet hours. |
 | Attachments | Dedicated scripts send local files or URL/image attachments to home-log channels or direct recipients. |
 | Action buttons | Two-button and three-button notification scripts send tappable actions to mobile and Telegram recipients. Mobile app responses are handled by one callback router. |
 | WhatsApp | CallMeBot REST notify services send WhatsApp messages for Danny and Terina. |
@@ -209,26 +209,24 @@ The YAML compares the requested `log_level` with `input_select.home_log_level` b
 ```mermaid
 flowchart TD
     Call[send_direct_notification] --> Defaults[Set priority, suppress_if_quiet, and default people]
-    Defaults --> Bedtime{Current time is after input_datetime.childrens_bed_time and before 07:30?}
-    Bedtime -->|No| Stop[No direct delivery in this script]
-    Bedtime -->|Yes| Allow{One quiet-time bypass condition true?}
-    Allow -->|No| Stop
-    Allow -->|Yes| Log[send_to_home_log]
+    Defaults --> Allow{Outside quiet hours or a bypass applies?}
+    Allow -->|No| Stop[Skip direct delivery]
+    Allow -->|Yes| Resolve[Resolve preferred platforms]
+    Resolve --> Log[send_to_home_log]
     Log --> Enabled{enable_direct_notifications on?}
     Enabled -->|No| Stop
-    Enabled -->|Yes| Resolve[Resolve preferred platforms]
-    Resolve --> Send[Send to Discord, Mobile, Telegram, and/or WhatsApp]
+    Enabled -->|Yes| Send[Send to preferred platforms]
 ```
 
-Quiet-time bypass conditions implemented by the YAML:
+Quiet hours start at `input_datetime.childrens_bed_time` and end at 07:30. During quiet hours, any one of these conditions lets a text through. The direct notification switch still controls delivery.
 
 | Condition | Details |
 |-----------|---------|
-| `suppress_if_quiet` is false | Allows delivery during the bedtime window. |
-| Message contains a bypass keyword | Requires `schedule.notification_quiet_time` to be `on` in this branch. Keywords are `emergency`, `fire`, `gas`, `water`, `leak`, `intruder`, `alarm`, `breach`, `danger`, `alert`, `critical`, and `urgent`. |
-| `priority` is not `normal` | Allows high or critical priority values during the bedtime window. |
+| `suppress_if_quiet` is false | The caller explicitly allows overnight delivery. The default is true. |
+| `priority` is `high` or `critical` | The default priority is `normal`. |
+| Message contains a bypass keyword | Matching ignores case and checks the message body for `emergency`, `fire`, `gas`, `water`, `leak`, `intruder`, `alarm`, `breach`, `danger`, `alert`, `critical`, `urgent`, `smoke`, or `carbon monoxide`. |
 
-Power-user note: as currently written, `send_direct_notification` is gated by the bedtime time window itself. It does not have a separate "quiet time is off" branch. URL-based direct notifications use `schedule.notification_quiet_time == off`, bypass keywords, or non-normal priority instead.
+URL-based direct notifications use their own quiet-time schedule and bypass rules.
 
 ### Attachments And URLs
 
@@ -343,7 +341,7 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 | `input_boolean.enable_direct_notifications` | Master switch for direct, attachment-direct, and actionable sends. |
 | `input_text.direct_message_list` | Default preferred-platform source used by `get_preferred_direct_message_platform.jinja` when no people list is supplied. |
 | `input_datetime.childrens_bed_time` | Start of the bedtime window used by `send_direct_notification`. |
-| `schedule.notification_quiet_time` | Quiet-time schedule used by URL direct notifications and one keyword-bypass branch. |
+| `schedule.notification_quiet_time` | Quiet-time schedule used by URL direct notifications. |
 | Platform channel and ID input texts | Route Discord, and Telegram messages to the right channels, users, and chat IDs. |
 
 ## Maintenance Notes
@@ -352,7 +350,7 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 |---------|-----------------------|
 | Home-log messages missing | `input_select.home_log_level`, requested `log_level`, and whether `input_text.home_log_platforms` contains `Discord`. |
 | Direct messages missing | `input_boolean.enable_direct_notifications`, the selected people, and the preferred-platform output from `input_text.direct_message_list`. |
-| Direct text messages only send at unexpected times | Review the implemented bedtime gate in `script.send_direct_notification`: it requires the current time to be after `input_datetime.childrens_bed_time` and before `07:30`. |
+| Direct texts arrive at unexpected times | Check the bedtime helper and the script trace for a priority override, a bypass keyword, or `suppress_if_quiet: false`. |
 | URL direct messages missing | Check `schedule.notification_quiet_time`, `priority`, bypass keywords, and `input_boolean.enable_direct_notifications`. |
 | Telegram replies missing | Check Telegram bot integration, `input_text.telegram_config_id`, `input_text.dannys_telegram_chat_id`, and conversation agent availability. |
 | Mobile action button does nothing | Check the action string exactly matches one of the callback-router action names. |
