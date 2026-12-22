@@ -2,7 +2,7 @@
 
 # Water Leak Detection Package Documentation
 
-The water package turns every Home Assistant moisture-class entity into one whole-house leak signal. If any moisture sensor reports wet, the package logs the affected locations and sends a high-priority direct notification. When all moisture sensors have been dry for a minute, it sends an all-clear notification and log entry.
+The water package combines moisture sensors into one whole-house leak signal. When a sensor reports wet, the package logs the affected locations and requests a critical direct notification. When the leak signal stays off for a minute, it sends an ordinary all-clear notification and log entry.
 
 | File | Purpose | Contents |
 |------|---------|----------|
@@ -14,7 +14,7 @@ The water package turns every Home Assistant moisture-class entity into one whol
 |------|--------------|
 | Leak aggregation | `binary_sensor.house_leak_detected` turns `on` when any entity with `device_class: moisture` is `on`. |
 | Location list | The sensor's `locations` attribute lists the friendly names of all active moisture sensors. |
-| Leak alert | A leak logs to the home log and sends a high-priority notification using `critical_alerts`. |
+| Leak alert | A leak is logged and requests critical delivery even during quiet hours. The direct notification switch and individual platform preferences still apply. |
 | Leak cleared | Once the aggregate sensor stays `off` for 1 minute, the package logs and sends a resolved notification. |
 
 ## Leak Flow
@@ -24,7 +24,7 @@ flowchart TD
     Moisture[Any moisture-class entity] --> Template[binary_sensor.house_leak_detected]
     Template -->|on| Alert[Water: Critical Leak Alert]
     Alert --> Log[send_to_home_log with locations]
-    Alert --> Notify[send_direct_notification with priority high and critical_alerts channel]
+    Alert --> Notify[send_direct_notification with critical priority and quiet hours override]
 
     Template -->|off for 1 minute| Clear[Water: Leak Cleared]
     Clear --> ClearLog[send_to_home_log all resolved]
@@ -51,7 +51,7 @@ Example output shape:
 
 | Automation | Trigger | Result |
 |------------|---------|--------|
-| `Water: Critical Leak Alert` | `binary_sensor.house_leak_detected` changes to `on` | Logs `Water leak detected at: ...` and sends `🚨 WATER LEAK DETECTED!` with `ttl: 0`, `priority: high`, `channel: critical_alerts`, and `importance: max`. |
+| `Water: Critical Leak Alert` | `binary_sensor.house_leak_detected` changes to `on` | Logs the locations and calls `script.send_direct_notification` with `priority: critical` and `suppress_if_quiet: false`. |
 | `Water: Leak Cleared` | `binary_sensor.house_leak_detected` changes to `off` for 1 minute | Logs that all leaks are resolved and sends `✅ Water Leak Resolved`. |
 
 ## Power-User Notes
@@ -59,7 +59,7 @@ Example output shape:
 | Detail | Current YAML Behavior |
 |--------|-----------------------|
 | Sensor discovery | New moisture-class sensors are picked up automatically without editing this package. |
-| Alert recipients | The package calls `script.send_direct_notification` without specifying a `people` block; recipient behavior depends on that shared script's defaults. |
+| Alert recipients | The critical alert targets Danny, Terina, Leo and Ashlee through their preferred platforms. Select Mobile for critical sounds on a phone or tablet. The all-clear uses the shared script's default recipients. |
 | Actions | Logging and notification actions run in parallel for both alert and clear paths. |
 | Clear debounce | The all-clear waits 1 minute to avoid a false resolution from a briefly bouncing sensor. |
 | Mode | Both automations use `mode: single`. |
@@ -70,5 +70,5 @@ Example output shape:
 |---------|-------|
 | Leak sensor is wet but aggregate sensor is off | Confirm the source entity has `device_class: moisture` and state `on`. |
 | Alert does not list a location | Check the source sensor's `friendly_name`; the template uses friendly names for `locations`. |
-| No critical notification arrives | Check `script.send_direct_notification` and the receiving app's handling of `critical_alerts`, `priority: high`, and `importance: max`. |
+| No critical notification arrives | Check the direct notification switch, the person's Mobile preference and the device permissions in the [messaging guide](messaging/README.md#critical-mobile-alerts). |
 | All-clear did not send | Confirm `binary_sensor.house_leak_detected` stayed `off` continuously for 1 minute. |

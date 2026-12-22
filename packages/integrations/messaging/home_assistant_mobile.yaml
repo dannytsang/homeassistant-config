@@ -27,18 +27,61 @@ script:
               domain:
                 - person
       priority:
-        description: Determines the importance of the notification.
-          Higher the importance, the more likely it will alert the user even when in silent mode.
-        example: "high, medium, low"
+        description: "Only critical requests the device's alarm sound or critical alert."
+        example: "critical"
         default: "medium"
         selector:
           select:
             options:
+              - critical
               - high
+              - normal
               - medium
               - low
     sequence:
       - choose:
+          - alias: Critical alerts on the selected recipients' devices
+            conditions:
+              - condition: template
+                value_template: "{{ priority | default('normal') == 'critical' }}"
+            sequence:
+              - variables:
+                  recipients: "{{ people.entity_id if people is mapping else people | default([]) }}"
+                  devices:
+                    person.danny: notify.top_dog
+                    person.terina: notify.terina_pixel_11_pro
+                    person.leo: notify.leos_ipad
+                    person.ashlee: notify.ashlee_s_ipad
+                  android_alert:
+                    ttl: 0
+                    priority: high
+                    channel: alarm_stream
+                    importance: max
+                  ios_alert:
+                    push:
+                      sound:
+                        name: default
+                        critical: 1
+                        volume: 1.0
+              - repeat:
+                  for_each: >-
+                    {{ ([recipients] if recipients is string else recipients)
+                       | select('in', devices) | unique | list }}
+                  sequence:
+                    # The Companion App action uses the registered name, even if the device was renamed in HA.
+                    - variables:
+                        device_name: "{{ device_attr(devices[repeat.item], 'name') }}"
+                        is_apple: "{{ device_attr(devices[repeat.item], 'manufacturer') == 'Apple' }}"
+                    - if:
+                        - condition: template
+                          value_template: "{{ device_name is string and device_name | length > 0 }}"
+                      then:
+                        - action: "notify.mobile_app_{{ device_name | slugify }}"
+                          data:
+                            message: "{{ message }}"
+                            title: "{{ title | default('', true) }}"
+                            data: "{{ ios_alert if is_apple else android_alert }}"
+                          continue_on_error: true
           - conditions:
               - condition: template
                 value_template: "{{ 'person.danny' in people }}"

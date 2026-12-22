@@ -3,122 +3,30 @@
 automation:
   - id: "1591963855737"
     alias: "UPS: Status Change"
-    description: "Notification of interested states"
+    description: "Log only when a UPS status sensor becomes unavailable."
     triggers:
       - trigger: state
         entity_id:
           - sensor.lounge_ups_status_data
-          - sensor.computer_ups_status
+          - sensor.computer_ups_status_data
           - sensor.server_ups_status_data
           - sensor.threedprinterups_status_data
           - sensor.familycomputerups_status_data
         to: "unavailable"
     conditions: []
     actions:
-      - choose:
-          - conditions:
-              - alias: Error conditions
-                condition: template
-                value_template: >-
-                  {{ states(trigger.entity_id) in ("OB DISCHRG", "OL OFF", "ALARM OL RB") }}
-            sequence:
-              - action: script.send_direct_notification
-                data:
-                  message: "🔋 Battery is {{ states('trigger.entity_id') }}."
-                  title: >-
-                    :bangbang: 🔋 UPS:
-                    {%- if trigger.entity_id|default('', true) == 'sensor.lounge_ups_status_data' -%}
-                    :couch_and_lamp: Living Room
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.server_ups_status_data' -%}
-                    Server
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.computer_ups_status_data' -%}
-                    Computer
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.threedprinterups_status_data' -%}
-                    3D Printer
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.familycomputerups_status_data' -%}
-                    :couch_and_lamp: Family Computer
-                    {%- else -%}
-                    ⚠️ Unknown device {{ trigger.entity_id }}
-                    {%- endif -%}
-
-                    :bangbang:
-          - conditions:
-              - alias: Warning conditions
-                condition: template
-                value_template: >-
-                  {{ states(trigger.entity_id) in ("unavailable", "OB DISCHRG", "OL OFF", "ALARM OL RB") }}
-            sequence:
-              - action: script.send_to_home_log
-                data:
-                  message: "🔋 Battery is {{ states('trigger.entity_id') }}."
-                  title: >-
-                    ⚠️ 🔋 UPS:
-                    {%- if trigger.entity_id|default('', true) == 'sensor.lounge_ups_status_data' -%}
-                    :couch_and_lamp: Living Room
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.server_ups_status_data' -%}
-                    Server
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.computer_ups_status_data' -%}
-                    Computer
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.threedprinterups_status_data' -%}
-                    3D Printer
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.familycomputerups_status_data' -%}
-                    :couch_and_lamp: Family Computer
-                    {%- else -%}
-                    ⚠️ Unknown device {{ trigger.entity_id }}
-                    {%- endif -%}
-                    {{ states('trigger.entity_id') }}
-                    ⚠️
-                  log_level: "Normal"
-          - conditions:
-              - alias: Return to normal conditions
-                condition: template
-                value_template: >-
-                  {{ states(trigger.entity_id) in ("OL CHRG") }}
-            sequence:
-              - action: script.send_direct_notification
-                data:
-                  message: "🔋 UPS is {{ states('trigger.entity_id') }}."
-                  title: >-
-                    :heavy_check_mark: 🔋 UPS:
-                    {%- if trigger.entity_id|default('', true) == 'sensor.lounge_ups_status_data' -%}
-                    :couch_and_lamp: Living Room
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.server_ups_status_data' -%}
-                    Server
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.computer_ups_status_data' -%}
-                    Computer
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.threedprinterups_status_data' -%}
-                    3D Printer
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.familycomputerups_status_data' -%}
-                    :couch_and_lamp: Living Room
-                    {%- else -%}
-                    ⚠️ Unknown device {{ trigger.entity_id }}
-                    {%- endif -%}
-                    :heavy_check_mark:
-          - conditions:
-              - alias: Return to normal conditions
-                condition: template
-                value_template: >-
-                  {{ states(trigger.entity_id) in ("OL") }}
-            sequence:
-              - action: script.send_to_home_log
-                data:
-                  message: "🔋 UPS is {{ states('trigger.entity_id') }}."
-                  title: >-
-                    🔋 UPS:
-                    {%- if trigger.entity_id|default('', true) == 'sensor.lounge_ups_status_data' -%}
-                    :couch_and_lamp: Living Room
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.server_ups_status_data' -%}
-                    Server
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.computer_ups_status_data' -%}
-                    Computer
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.threedprinterups_status_data' -%}
-                    3D Printer
-                    {%- elif trigger.entity_id|default('', true) == 'sensor.familycomputerups_status_data' -%}
-                    :couch_and_lamp: Living Room
-                    {%- else -%}
-                    ⚠️ Unknown device {{ trigger.entity_id }}
-                    {%- endif -%}
-                  log_level: "Normal"
+      - variables:
+          ups_names:
+            sensor.lounge_ups_status_data: Living Room
+            sensor.computer_ups_status_data: Computer
+            sensor.server_ups_status_data: Server
+            sensor.threedprinterups_status_data: 3D Printer
+            sensor.familycomputerups_status_data: Family Computer
+      - action: script.send_to_home_log
+        data:
+          message: "🔋 UPS status is {{ trigger.to_state.state }}."
+          title: "⚠️ 🔋 UPS: {{ ups_names.get(trigger.entity_id, trigger.entity_id) }}"
+          log_level: "Normal"
 
   - id: "1590564595890"
     alias: "Living Room: UPS Below 5 Minutes Run time"
@@ -192,7 +100,7 @@ template:
         unit_of_measurement: "W"
         state_class: "measurement"
         state: >
-          {% if states('sensor.threedprinterups_status') in ['OL', 'OL CHRG'] -%}
+          {% if states('sensor.threedprinterups_status_data') in ['OL', 'OL CHRG'] -%}
             {{ (states('sensor.threedprinterups_load') | float(0) / 100) * 405 | float(0) }}
           {%- else -%}
             0

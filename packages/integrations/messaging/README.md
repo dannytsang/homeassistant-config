@@ -110,12 +110,12 @@ This file contains platform-specific scripts for Home Assistant mobile app notif
 
 | Script | Summary |
 |--------|---------|
-| `script.post_home_assistant_direct_notification` | Sends plain mobile app notifications by person. |
+| `script.post_home_assistant_direct_notification` | Sends mobile app notifications by person and requests platform-specific sounds for critical alerts. |
 | `script.post_to_home_assistant_with_url_attachment` | Sends audio, image, video, or web URL notifications by person. |
 | `script.post_actionable_notification_to_home_assistant_with_2_buttons` | Sends two-action mobile notifications directly. |
 | `script.post_actionable_notification_to_home_assistant_with_3_buttons` | Sends three-action mobile notifications directly. |
 
-Mobile delivery targets used by the YAML:
+The table below describes ordinary mobile delivery. Critical alerts use the device mapping in the next section.
 
 | Person | Mobile Delivery In YAML |
 |--------|-------------------------|
@@ -124,6 +124,17 @@ Mobile delivery targets used by the YAML:
 | `person.leo` | `notify.mobile_app_ipad_air_4th_generation_6730` |
 | `person.ashlee` | `notify.send_message` with target `notify.ashlee_s_ipad` in mobile platform scripts; `notify.mobile_app_ipad_2` in the wrapper actionable scripts in `notifications.yaml` |
 | No person match | Defaults usually send to Danny, Terina, and Leo mobile devices. |
+
+### Critical mobile alerts
+
+`script.send_direct_notification` passes the priority to the mobile script for each recipient who selected Mobile. Only `priority: critical` requests a critical sound. Quiet hours still apply to routine messages and the master switch controls all direct sends.
+
+The critical branch looks up the Companion App's registered device name using the notify entity and sends one alert per selected person. Danny and Terina use `notify.top_dog` and `notify.terina_pixel_11_pro`. Leo and Ashlee use `notify.leos_ipad` and `notify.ashlee_s_ipad`. Update the mapping when replacing a device.
+
+- Android uses the `alarm_stream` channel with high priority, zero TTL and maximum importance. Check alarm volume and allow the channel through Do Not Disturb.
+- iOS and iPadOS request the default critical sound at full volume. Allow Critical Alerts for the Home Assistant app on each device.
+
+See the [Companion App guide to critical notifications](https://companion.home-assistant.io/docs/notifications/critical-notifications/) for device settings.
 
 ### `discord.yaml`
 
