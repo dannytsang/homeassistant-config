@@ -63,22 +63,19 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    Motion[Motion sensor turns on] --> LightOff{Light is off?}
+    Motion[Motion sensor turns on] --> Cancel[Cancel timer.bathroom_light_off]
+    Cancel --> LightOff{Light is off?}
     LightOff -->|No| AlreadyOn[Log light already on]
     LightOff -->|Yes| Bright{Light level above threshold?}
     Bright -->|Yes| TooBright[Log too bright and skip light-on]
     Bright -->|No| TurnOn[Turn on switch.bathroom_lights_2]
-    AlreadyOn --> Cancel[Cancel timer.bathroom_light_off]
-    TooBright --> Cancel
-    TurnOn --> Cancel
 ```
 
 | Situation | Result |
 |-----------|--------|
-| Motion from `binary_sensor.bathroom_motion_pir` or `binary_sensor.bathroom_motion_2_occupancy` | Runs `Bathroom: Motion Detected`. |
+| Motion from `binary_sensor.bathroom_motion_pir` or `binary_sensor.bathroom_motion_2_occupancy` | Cancels `timer.bathroom_light_off` before checking the light or room brightness. |
 | Light is off and room brightness is above threshold | Logs that it is too bright and leaves the light off. |
 | Light is off and brightness is not above threshold | Turns on `switch.bathroom_lights_2`. |
-| Any motion branch completes | Cancels `timer.bathroom_light_off`. |
 
 ### No Motion And Timer
 

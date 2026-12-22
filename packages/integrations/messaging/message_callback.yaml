@@ -48,9 +48,19 @@ automation:
               - action: script.send_to_home_log
                 data:
                   message: Turning on office fan event received.
-              - action: switch.turn_on
+              - action: fan.turn_on
                 target:
                   entity_id: fan.office_ceiling_fan
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.event.data.action == 'switch_on_fridge' }}"
+            sequence:
+              - action: script.send_to_home_log
+                data:
+                  message: Turning on utility fridge event received.
+              - action: switch.turn_on
+                target:
+                  entity_id: switch.utility_fridge
           - conditions:
               - condition: template
                 value_template:

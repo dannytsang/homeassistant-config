@@ -144,7 +144,7 @@ flowchart TD
 |------------|---------|--------|
 | `Office: High Temperature` | Temperature above 26 C, 29 C for 1 minute, or 31 C for 1 minute | Runs a tiered `choose` block that can turn on the fan or notify Danny. |
 | `Office: Turn Off Fan Overnight` | 02:00 | Turns off `fan.office_ceiling_fan`. |
-| `Office: Fan Turns Off at 3am` | 03:00 | Turns off `fan.office_ceiling_fan` via `switch.turn_off`. |
+| `Office: Fan Turns Off at 3am` | 03:00 | Turns off `fan.office_ceiling_fan` via `fan.turn_off`. |
 
 The 26 C branch is first. If someone is home between 08:30 and 22:00 and the fan is off, it turns the fan on before the later warning/emergency branches are considered.
 

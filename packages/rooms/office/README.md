@@ -173,7 +173,7 @@ flowchart TD
 ```mermaid
 flowchart LR
     DayEnd[22:00 daytime auto-on window ends] --> TwoAM[02:00 turn off fan with fan.turn_off]
-    TwoAM --> ThreeAM[03:00 turn off fan with switch.turn_off]
+    TwoAM --> ThreeAM[03:00 turn off fan with fan.turn_off]
 ```
 
 | Temperature | Conditions | Result |
@@ -182,7 +182,7 @@ flowchart LR
 | Above 29 C for 1 minute | Fan is off and the 26 C branch did not already match | Danny receives an actionable notification asking whether to turn the fan on. |
 | Above 31 C for 1 minute | Fan is off and earlier branches did not match | Fan turns on as an emergency response. |
 | 02:00 | Fan is on | `Office: Turn Off Fan Overnight` turns it off with `fan.turn_off`. |
-| 03:00 | Fan is on | `Office: Fan Turns Off at 3am` turns it off with `switch.turn_off`. |
+| 03:00 | Fan is on | `Office: Fan Turns Off at 3am` turns it off with `fan.turn_off`. |
 
 Power-user note: `Office: High Temperature` uses `choose`, so the first matching branch wins. The 26 C daytime branch is evaluated before the 31 C emergency and 29 C notification branches.
 

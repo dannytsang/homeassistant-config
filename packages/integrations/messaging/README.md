@@ -96,7 +96,7 @@ This is the primary API used by other packages.
 | `script.send_direct_notification_with_url` | Sends a direct notification with a URL, routed by preferred platform where supported. |
 | `script.send_home_log_with_local_attachments` | Sends a local file attachment to Discord home-log channels, and optionally to direct recipients. |
 | `script.send_home_log_with_url` | Sends a URL attachment to Discord home-log channels. |
-| `script.send_actionable_notification_with_2_buttons` | Sends a two-button notification to preferred mobile and Telegram recipients. |
+| `script.send_actionable_notification_with_2_buttons` | Sends two buttons on mobile and the message as text on Telegram, according to recipient preferences. |
 | `script.send_actionable_notification_with_3_buttons` | Sends a three-button notification to preferred mobile and Telegram recipients. |
 | `script.post_to_hass_agent` | Sends a desktop notification to a supplied HASS Agent notify service. |
 | `script.announce_delayed_notifications` | Reads pending todo notifications, sends Danny a delayed announcement, and optionally completes the todo items. |
@@ -122,7 +122,7 @@ The table below describes ordinary mobile delivery. Critical alerts use the devi
 | `person.danny` | `notify.mobile_app_top_dog` |
 | `person.terina` | `notify.mobile_app_top_dog` and `notify.mobile_app_terina_pixel_11_pro` for plain direct notifications; `notify.mobile_app_terina_pixel_11_pro` in attachment/action scripts |
 | `person.leo` | `notify.mobile_app_ipad_air_4th_generation_6730` |
-| `person.ashlee` | `notify.send_message` with target `notify.ashlee_s_ipad` in mobile platform scripts; `notify.mobile_app_ipad_2` in the wrapper actionable scripts in `notifications.yaml` |
+| `person.ashlee` | `notify.send_message` with target `notify.ashlee_s_ipad` in mobile platform scripts. See the two-button delivery details below. |
 | No person match | Defaults usually send to Danny, Terina, and Leo mobile devices. |
 
 ### Critical mobile alerts
@@ -178,7 +178,8 @@ This file contains one automation, `Mobile Notification Action Router`, that lis
 |-------------|--------|
 | `set_bedroom_blinds_30` | Logs the event and sets `cover.bedroom_blinds` to position 30 if currently above 30. |
 | `server_fan_off` | Logs the event and turns off `switch.server_fan`. |
-| `switch_on_office_fan` | Logs the event and turns on `fan.office_ceiling_fan` using `switch.turn_on`. |
+| `switch_on_office_fan` | Logs the event and turns on `fan.office_ceiling_fan` using `fan.turn_on`. |
+| `switch_on_fridge` | Logs the event and turns on the utility fridge plug, `switch.utility_fridge`. |
 | `switch_on_fridge_freezer` | Logs the event and turns on `switch.ecoflow_kitchen_plug`. |
 | `switch_on_freezer` | Logs the event and turns on `switch.freezer`. |
 | `guest_mode_arm_alarm_and_turn_off_devices` | Logs the event, arms away mode, locks the front door, and runs `script.everybody_leave_home`. |
@@ -249,7 +250,9 @@ URL-based direct notifications use their own quiet-time schedule and bypass rule
 
 ### Actionable Notifications
 
-The top-level actionable scripts in `notifications.yaml` resolve mobile and Telegram recipients from preferred-platform configuration, then send buttons to those platforms when `input_boolean.enable_direct_notifications` is on.
+The actionable scripts in `notifications.yaml` use the preferred platforms and require `input_boolean.enable_direct_notifications` to be on.
+
+The two-button script reads the person IDs from the target and looks up each recipient's selected platforms. On mobile it sends both actions through the Companion App. It looks up the registered device name using `notify.top_dog`, `notify.terina_pixel_11_pro`, `notify.iphone` or `notify.ashlee_s_ipad`. Telegram recipients get the message as text. Select Mobile to use the utility fridge and office fan buttons.
 
 ```mermaid
 sequenceDiagram
@@ -341,7 +344,7 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 | Discord configuration | `input_text.discord_home_log_channel_id`, `input_text.discord_direct_notification_channel_id`, `input_text.dannys_discord_chat_id`, `input_text.terinas_discord_chat_id`, `input_text.leos_discord_chat_id`, `input_text.ashlees_discord_chat_id` |
 | Telegram configuration | `input_text.telegram_config_id`, `input_text.dannys_telegram_chat_id` |
 | Delayed notification todos | `todo.danny_s_notifications`, `todo.shared_notifications` |
-| Callback targets | `cover.bedroom_blinds`, `switch.server_fan`, `fan.office_ceiling_fan`, `switch.ecoflow_kitchen_plug`, `switch.freezer`, `input_select.home_mode`, `light.attic`, `update.home_assistant_core_update`, `select.zappi_myenergi_zappi_charge_mode` |
+| Callback targets | `cover.bedroom_blinds`, `switch.server_fan`, `fan.office_ceiling_fan`, `switch.utility_fridge`, `switch.ecoflow_kitchen_plug`, `switch.freezer`, `input_select.home_mode`, `light.attic`, `update.home_assistant_core_update`, `select.zappi_myenergi_zappi_charge_mode` |
 
 ## Configuration Inputs
 

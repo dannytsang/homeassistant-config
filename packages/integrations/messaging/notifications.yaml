@@ -534,13 +534,21 @@ script:
         selector:
           text:
     variables:
-      # Get people's preferred messaging platform
+      # The target selector returns a mapping, but the preference macro iterates person IDs.
+      recipients: >-
+        {% set ids = (people.entity_id if people is mapping else people) | default([], true) %}
+        {{ ([ids] if ids is string else ids) | unique | list if ids else states('input_text.direct_message_list') }}
       mobile: >-
         {% from 'get_preferred_direct_message_platform.jinja' import preferred_direct_message_platform %}
-        {{ preferred_direct_message_platform(states('input_text.direct_message_list') if people.entity_id|default('', true)|length == 0  else people, 'Mobile') }}
+        {{ preferred_direct_message_platform(recipients, 'Mobile') }}
       telegram: >-
         {% from 'get_preferred_direct_message_platform.jinja' import preferred_direct_message_platform %}
-        {{ preferred_direct_message_platform(states('input_text.direct_message_list') if people.entity_id|default('', true)|length == 0  else people, 'Telegram') }}
+        {{ preferred_direct_message_platform(recipients, 'Telegram') }}
+      devices:
+        person.danny: notify.top_dog
+        person.terina: notify.terina_pixel_11_pro
+        person.leo: notify.iphone
+        person.ashlee: notify.ashlee_s_ipad
     sequence:
       - if:
           - condition: state
@@ -548,73 +556,26 @@ script:
             state: "on"
         then:
           - repeat:
-              for_each: "{{ mobile|default([], true) }}"
+              for_each: "{{ mobile | select('in', devices) | list }}"
               sequence:
-                - choose:
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ repeat.item == 'person.danny' }}"
-                      sequence:
-                        - action: notify.send_message
-                          target:
-                            entity_id: notify.mobile_app_top_dog
-                          data:
-                            message: "{{ message }}"
-                            title: "{{ title|default('', true) }}"
-                            data:
-                              actions:
-                                - title: "{{ action1_title }}"
-                                  action: "{{ action1_name }}"
-                                - title: "{{ action2_title }}"
-                                  action: "{{ action2_name }}"
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ repeat.item == 'person.terina' }}"
-                      sequence:
-                        - action: notify.send_message
-                          target:
-                            entity_id: notify.mobile_app_terina_pixel_11_pro
-                          data:
-                            message: "{{ message }}"
-                            title: "{{ title|default('', true) }}"
-                            data:
-                              actions:
-                                - title: "{{ action1_title }}"
-                                  action: "{{ action1_name }}"
-                                - title: "{{ action2_title }}"
-                                  action: "{{ action2_name }}"
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ repeat.item == 'person.leo' }}"
-                      sequence:
-                        - action: notify.send_message
-                          target:
-                            entity_id: notify.mobile_app_iphone
-                          data:
-                            message: "{{ message }}"
-                            title: "{{ title|default('', true) }}"
-                            data:
-                              actions:
-                                - title: "{{ action1_title }}"
-                                  action: "{{ action1_name }}"
-                                - title: "{{ action2_title }}"
-                                  action: "{{ action2_name }}"
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ repeat.item == 'person.ashlee' }}"
-                      sequence:
-                        - action: notify.send_message
-                          target:
-                            entity_id: notify.ashlee_s_ipad
-                          data:
-                            message: "{{ message }}"
-                            title: "{{ title|default('', true) }}"
-                            data:
-                              actions:
-                                - title: "{{ action1_title }}"
-                                  action: "{{ action1_name }}"
-                                - title: "{{ action2_title }}"
-                                  action: "{{ action2_name }}"
+                # Use the Companion App action to include the buttons in the notification.
+                - variables:
+                    device_name: "{{ device_attr(devices[repeat.item], 'name') }}"
+                - if:
+                    - condition: template
+                      value_template: "{{ device_name is string and device_name | length > 0 }}"
+                  then:
+                    - action: "notify.mobile_app_{{ device_name | slugify }}"
+                      continue_on_error: true
+                      data:
+                        message: "{{ message }}"
+                        title: "{{ title | default('', true) }}"
+                        data:
+                          actions:
+                            - title: "{{ action1_title }}"
+                              action: "{{ action1_name }}"
+                            - title: "{{ action2_title }}"
+                              action: "{{ action2_name }}"
           - repeat:
               for_each: "{{ telegram|default([], true) }}"
               sequence:
