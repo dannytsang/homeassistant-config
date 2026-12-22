@@ -2,13 +2,24 @@
 automation:
   - id: "1757836826542"
     alias: "Timer: Check Smoke Alarms Complete"
-    description: ""
+    description: "Check for active smoke once a minute and resume after a restart."
     triggers:
       - trigger: event
         event_type: timer.finished
         event_data:
           entity_id: timer.check_smoke_alarms
-    conditions: []
+        id: reminder
+      - trigger: homeassistant
+        event: start
+        id: startup
+    conditions:
+      # A detector may already have started the timer while Home Assistant was starting.
+      - or:
+          - condition: trigger
+            id: reminder
+          - condition: state
+            entity_id: timer.check_smoke_alarms
+            state: "idle"
     actions:
       - action: script.check_smoke_alarms
         data: {}
@@ -16,128 +27,97 @@ automation:
 script:
   check_smoke_alarms:
     alias: Check Smoke Alarms
+    description: "Pass a detector for an immediate alert. Timer and startup checks report all active rooms."
+    fields:
+      alarm_entity:
+        description: Smoke detector that just activated.
+        selector:
+          entity:
+            filter:
+              domain: binary_sensor
+              device_class: smoke
     sequence:
-      - repeat:
-          for_each: "{{ state_attr('binary_sensor.smoke_alarms', 'entity_id') | default([], true) }}"
-          sequence:
-            - if:
-                - condition: template
-                  value_template: "{{ states(repeat.item) == 'on' }}"
-              then:
-                - variables:
-                    file_name: "{{ now().strftime('%Y-%m-%d %H.%M.%S') }}.jpg"
-                - choose:
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ repeat.item == 'binary_sensor.kitchen_smoke_alarm_smoke' }}"
-                      sequence:
-                        - action: camera.snapshot
-                          target:
-                            entity_id: camera.kitchen_high_resolution_channel
-                          data:
-                            filename: "{{ states('input_text.camera_external_folder_path') }}/kitchen/{{ file_name }}"
-                        - action: script.turn_on
-                          continue_on_error: true
-                          target:
-                            entity_id: script.analyse_smoke_alarm_image
-                          data:
-                            variables:
-                              alarm_entity: "{{ repeat.item }}"
-                              file_path: "{{ states('input_text.camera_external_folder_path') }}/kitchen/{{ file_name }}"
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ repeat.item == 'binary_sensor.nest_protect_living_room_smoke_status' }}"
-                      sequence:
-                        - action: camera.snapshot
-                          target:
-                            entity_id: camera.living_room_high_resolution_channel
-                          data:
-                            filename: "{{ states('input_text.camera_external_folder_path') }}/lounge/{{ file_name }}"
-                        - action: script.turn_on
-                          continue_on_error: true
-                          target:
-                            entity_id: script.analyse_smoke_alarm_image
-                          data:
-                            variables:
-                              alarm_entity: "{{ repeat.item }}"
-                              file_path: "{{ states('input_text.camera_external_folder_path') }}/lounge/{{ file_name }}"
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ repeat.item == 'binary_sensor.nest_protect_office_smoke_status' }}"
-                      sequence:
-                        - action: camera.snapshot
-                          target:
-                            entity_id: camera.office_high_resolution_channel
-                          data:
-                            filename: "{{ states('input_text.camera_external_folder_path') }}/office/{{ file_name }}"
-                        - action: script.turn_on
-                          continue_on_error: true
-                          target:
-                            entity_id: script.analyse_smoke_alarm_image
-                          data:
-                            variables:
-                              alarm_entity: "{{ repeat.item }}"
-                              file_path: "{{ states('input_text.camera_external_folder_path') }}/office/{{ file_name }}"
-                    - conditions:
-                        - condition: template
-                          value_template: "{{ repeat.item == 'binary_sensor.nest_protect_upstairs_smoke_status' }}"
-                      sequence:
-                        - action: camera.snapshot
-                          target:
-                            entity_id: camera.stairs_high_resolution_channel
-                          data:
-                            filename: "{{ states('input_text.camera_external_folder_path') }}/stairs/{{ file_name }}"
-                        - action: script.turn_on
-                          continue_on_error: true
-                          target:
-                            entity_id: script.analyse_smoke_alarm_image
-                          data:
-                            variables:
-                              alarm_entity: "{{ repeat.item }}"
-                              file_path: "{{ states('input_text.camera_external_folder_path') }}/stairs/{{ file_name }}"
-                  default: []
-      - if:
-          - condition: template
-            value_template: >
-              {{ expand('binary_sensor.smoke_alarms')
-                | selectattr('state', 'eq', 'on')
-                | list
-                | count > 0 }}
-        then:
-          - parallel:
-              - action: script.alexa_announce
+      - variables:
+          rooms:
+            binary_sensor.kitchen_smoke_alarm_smoke: in the kitchen
+            binary_sensor.nest_protect_living_room_smoke_status: in the living room
+            binary_sensor.nest_protect_office_smoke_status: in the office
+            binary_sensor.nest_protect_upstairs_smoke_status: on the stairs
+          initial_alarm: "{{ alarm_entity | default('', true) }}"
+      # Check the four configured detectors even if the group is unavailable or incomplete.
+      - variables:
+          alarms: >-
+            {% if initial_alarm %}
+              {{ [initial_alarm] }}
+            {% else %}
+              {% set active = namespace(ids=[]) %}
+              {% for sensor in expand('binary_sensor.smoke_alarms', rooms.keys() | list) %}
+                {% if sensor.state == 'on' and
+                      (sensor.entity_id in rooms or sensor.attributes.device_class | default('') == 'smoke') %}
+                  {% set active.ids = active.ids + [sensor.entity_id] %}
+                {% endif %}
+              {% endfor %}
+              {{ active.ids }}
+            {% endif %}
+      - condition: template
+        value_template: "{{ alarms | count > 0 }}"
+      - variables:
+          locations: >-
+            {% set areas = namespace(names=[]) %}
+            {% for sensor in alarms %}
+              {% set location = rooms.get(sensor) or 'in ' ~ (area_name(sensor) or state_attr(sensor, 'friendly_name') or sensor) %}
+              {% set areas.names = areas.names + [location] %}
+            {% endfor %}
+            {{ areas.names | unique | join(', ') }}
+      - parallel:
+          # A second detector must not push back the next reminder.
+          - if:
+              - condition: state
+                entity_id: timer.check_smoke_alarms
+                state: "idle"
+            then:
+              - action: timer.start
+                target:
+                  entity_id: timer.check_smoke_alarms
                 data:
-                  message: >
-                    Warning! Smoke detected in
-                    {{ expand('binary_sensor.smoke_alarms')
-                      | selectattr('state', 'eq', 'on')
-                      | map(attribute='entity_id')
-                      | map('area_name')
-                      | unique
-                      | join(', ') }}
-                  suppress_if_quiet: false
-
-              - action: script.send_direct_notification
-                data:
-                  message: >
-                    ⚠️ Smoke detected in the following areas:
-                    {{ expand('binary_sensor.smoke_alarms')
-                      | selectattr('state', 'eq', 'on')
-                      | map(attribute='entity_id')
-                      | map('area_name')
-                      | unique
-                      | join(', ') }}
-                    ⚠️
-                  title: "⚠️ Smoke alarm still active ⚠️"
-                  suppress_if_quiet: false
-                  priority: high
-
-          - action: timer.start
+                  duration: "00:01:00"
+          - action: script.turn_on
             target:
-              entity_id: timer.check_smoke_alarms
+              entity_id: script.send_direct_notification
             data:
-              duration: "00:01:00"
-    mode: single
+              variables:
+                title: "{{ '⚠️ Smoke alarm ⚠️' if initial_alarm else '⚠️ Smoke alarm still active ⚠️' }}"
+                message: "Smoke detected {{ locations }}."
+                priority: critical
+                suppress_if_quiet: false
+                people:
+                  entity_id:
+                    - person.danny
+                    - person.terina
+                    - person.leo
+                    - person.ashlee
+          - action: script.turn_on
+            target:
+              entity_id: script.alexa_announce
+            data:
+              variables:
+                message: "Warning! Smoke detected {{ locations }}."
+                method: speak
+                suppress_if_quiet: false
+          - repeat:
+              for_each: "{{ alarms }}"
+              sequence:
+                - action: script.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: script.analyse_smoke_alarm_image
+                  data:
+                    variables:
+                      alarm_entity: "{{ repeat.item }}"
+                      send_kitchen_attachment: "{{ initial_alarm == 'binary_sensor.kitchen_smoke_alarm_smoke' }}"
+    # Serialize the timer check, but never wait for a camera, notification or analysis.
+    mode: queued
+    max: 10
 
   analyse_smoke_alarm_image:
     alias: Analyse Smoke Alarm Image
@@ -150,12 +130,20 @@ script:
           entity:
             domain: binary_sensor
       file_path:
-        description: Existing snapshot path; omitted for initial Nest Protect alarms.
+        description: Optional path to a snapshot that has already been captured.
         selector:
           text:
+      send_kitchen_attachment:
+        description: Share the initial kitchen snapshot in the home log.
+        default: false
+        selector:
+          boolean:
     sequence:
       - variables:
           cameras:
+            binary_sensor.kitchen_smoke_alarm_smoke:
+              entity: camera.kitchen_high_resolution_channel
+              folder: kitchen
             binary_sensor.nest_protect_living_room_smoke_status:
               entity: camera.living_room_high_resolution_channel
               folder: lounge
@@ -168,6 +156,8 @@ script:
           alarm_area: "{{ area_name(alarm_entity) | default(state_attr(alarm_entity, 'friendly_name'), true) | default(alarm_entity, true) }}"
           snapshot_path: "{{ file_path | default('', true) }}"
           analysis: {}
+      - condition: template
+        value_template: "{{ snapshot_path != '' or alarm_entity in cameras }}"
       - if:
           - condition: template
             value_template: "{{ snapshot_path == '' }}"
@@ -180,6 +170,26 @@ script:
               entity_id: "{{ cameras[alarm_entity].entity }}"
             data:
               filename: "{{ snapshot_path }}"
+      - if:
+          - condition: template
+            value_template: "{{ send_kitchen_attachment | default(false) and alarm_entity == 'binary_sensor.kitchen_smoke_alarm_smoke' }}"
+        then:
+          - action: script.turn_on
+            continue_on_error: true
+            target:
+              entity_id: script.send_home_log_with_local_attachments
+            data:
+              variables:
+                message: "⚠️ Smoke alarm triggered ⚠️"
+                title: "⚠️ 🧑‍🍳 Kitchen ⚠️"
+                suppress_if_quiet: false
+                priority: high
+                filePath: "{{ snapshot_path }}"
+                people:
+                  entity_id:
+                    - person.danny
+                    - person.terina
+                    - person.leo
       - action: llmvision.image_analyzer
         continue_on_error: true
         data:

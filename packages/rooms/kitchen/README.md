@@ -22,7 +22,7 @@ For non-technical users, the important behavior is:
 | Fridge/freezer | Door opens/closes are logged, long-open doors create notifications and Alexa announcements, and EcoFlow plug unavailability alerts Danny. |
 | Oven | Preheat detection notifies people at home, resets after the oven is off, and warns if the oven stays on after preheat. |
 | Dishwasher | Cycle state is tracked, tablets are consumed from stock, low stock is notified, and completion is announced or logged depending on presence. |
-| Safety | Smoke alarm events snapshot the kitchen camera, notify the household, announce on Alexa, and start the smoke-alarm check timer. |
+| Safety | The [shared smoke alerts](../../smoke_alarms_README.md) notify the household and announce on Alexa immediately, then every minute while smoke is reported. The camera runs independently. |
 | Energy signals | If the kitchen is occupied while grid import is high and battery conditions allow, RGB lights signal the grid-use event. |
 | Cooking probe | MEATER start and target-temperature events are logged. |
 
@@ -39,7 +39,8 @@ flowchart TB
     Dishwasher[Dishwasher power sensors] --> DishwasherLogic[Cycle and tablet tracking]
     Salt[Water softener salt sensor] --> SaltAlerts[Salt alerts]
     Grid[Grid power and battery sensors] --> EnergySignal[RGB energy signal]
-    Smoke[Kitchen smoke alarm] --> SmokeActions[Camera snapshot and urgent alerts]
+    Smoke[Kitchen smoke alarm] --> SmokeActions[Critical alerts and one-minute reminders]
+    Smoke --> Snapshot[Background snapshot and assessment]
     MEATER[MEATER probe sensors] --> CookingLog[Cooking logs]
 
     Lighting --> WhiteLights[Table and cooker white lights]
@@ -171,7 +172,7 @@ Power-user note: the timer event automation listens for both cooker and table di
 |------------|----------|
 | `Kitchen: Using Power From The Grid` | When grid power rises above 100 W, kitchen motion is on, RGB lights are off, and battery conditions match, turns RGB pink or pulses pink. |
 | `Kitchen: Stops using Power From The Grid` | When grid power drops below 100 W and both kitchen RGB lights are on while the front door is closed, turns the RGB lights off. |
-| `Kitchen: Smoke Alarm` | Takes a camera snapshot, announces an urgent warning, sends the snapshot to the home log, starts `timer.check_smoke_alarms`, and sends the captured image for an independent Ollama assessment via `script.analyse_smoke_alarm_image`. |
+| `Kitchen: Smoke Alarm` | Calls `script.check_smoke_alarms` for critical notifications, Alexa and the shared timer. In the background, `script.analyse_smoke_alarm_image` shares the first snapshot in the home log and requests an Ollama assessment. |
 | `Kitchen: Paper Draw Opened` | Sends a direct notification when `binary_sensor.kitchen_paper_draw_contact` opens. |
 | `Kitchen: Alarm Armed Home Mode & Motion Detected` | Logs kitchen motion while the house alarm is armed home and `group.jd_computer` is off. |
 

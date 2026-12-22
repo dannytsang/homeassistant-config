@@ -2,7 +2,7 @@
 
 # Smoke Alarm Package Documentation
 
-The smoke alarm package listens to Nest Protect smoke and carbon monoxide sensors in the living room, office, and upstairs/stairs area. When any monitored sensor reports a hazard, it immediately sends a direct notification and runs heating and hot-water safety scripts.
+The three Nest Protect smoke sensors use the [shared smoke alerts](../smoke_alarms_README.md) with the kitchen detector. Carbon monoxide sensors send their own direct notifications. Both hazards run the heating and hot-water scripts in parallel with alerting.
 
 Custom integration: [ha-nest-protect](https://github.com/iMicknl/ha-nest-protect)
 
@@ -14,7 +14,7 @@ Custom integration: [ha-nest-protect](https://github.com/iMicknl/ha-nest-protect
 
 | Area | What Happens |
 |------|--------------|
-| Smoke detection | Living room, office, and upstairs smoke sensors trigger direct notifications. |
+| Smoke detection | Critical household notifications and Alexa announcements start immediately and repeat every minute while smoke is reported. |
 | Carbon monoxide detection | Living room, office, and upstairs CO sensors trigger direct notifications. |
 | Heating response | Every hazard automation calls `script.set_central_heating_to_off`. |
 | Hot-water response | Every hazard automation calls `script.check_and_run_hot_water`. |
@@ -24,11 +24,11 @@ Custom integration: [ha-nest-protect](https://github.com/iMicknl/ha-nest-protect
 
 ```mermaid
 flowchart TD
-    LRSmoke[Living room smoke] --> Alert[Direct notification]
-    LRCO[Living room CO] --> Alert
-    OfficeSmoke[Office smoke] --> Alert
+    LRSmoke[Living room smoke] --> Smoke[script.check_smoke_alarms]
+    LRCO[Living room CO] --> Alert[Direct notification]
+    OfficeSmoke[Office smoke] --> Smoke
     OfficeCO[Office CO] --> Alert
-    StairsSmoke[Upstairs smoke] --> Alert
+    StairsSmoke[Upstairs smoke] --> Smoke
     StairsCO[Upstairs CO] --> Alert
 
     LRSmoke --> Heating[script.set_central_heating_to_off]
@@ -62,11 +62,11 @@ flowchart TD
 | Automation | Trigger | Actions |
 |------------|---------|---------|
 | `Living Room: Carbon Monoxide Detected` | Living room CO sensor turns `on` | Direct notification, central heating off, hot-water script. |
-| `Living Room: Smoked Detected` | Living room smoke sensor turns `on` | Direct notification, central heating off, hot-water script. |
+| `Living Room: Smoked Detected` | Living room smoke sensor turns `on` | Shared smoke alerts, central heating off, hot-water script. |
 | `Office: Carbon Monoxide Detected` | Office CO sensor turns `on` | Direct notification, central heating off, hot-water script. |
-| `Office: Smoked Detected` | Office smoke sensor turns `on` | Direct notification, central heating off, hot-water script. |
+| `Office: Smoked Detected` | Office smoke sensor turns `on` | Shared smoke alerts, central heating off, hot-water script. |
 | `Stairs: Carbon Monoxide Detected` | Upstairs CO sensor turns `on` | Direct notification, central heating off, hot-water script. |
-| `Stairs: Smoked Detected` | Upstairs smoke sensor turns `on` | Direct notification, central heating off, hot-water script. |
+| `Stairs: Smoked Detected` | Upstairs smoke sensor turns `on` | Shared smoke alerts, central heating off, hot-water script. |
 
 ## Power-User Notes
 
@@ -74,7 +74,7 @@ flowchart TD
 |--------|-----------------------|
 | Conditions | None; every sensor-to-`on` transition runs immediately. |
 | Mode | All six automations use `mode: single`. |
-| Notification script | The YAML calls `script.send_direct_notification` without explicit priority/channel data in this package. |
+| Notification script | Smoke triggers pass the activating sensor to `script.check_smoke_alarms`. CO triggers call `script.send_direct_notification` with its default priority. |
 | Location wording | Automation aliases use `Stairs`; sensor entity IDs use `upstairs`. |
 
 ## Troubleshooting
@@ -88,4 +88,4 @@ flowchart TD
 
 ## Smoke image assessment
 
-Each Nest Protect smoke trigger also starts `script.analyse_smoke_alarm_image` independently to capture the matching camera and send an Ollama assessment of visible threats, possible false-positive causes, and uncertainty. Existing notifications and heating/hot-water actions do not wait for analysis. CO triggers keep their existing response. See the [central smoke package](../smoke_alarms_README.md#scriptanalyse_smoke_alarm_image) for provider requirements and validation.
+On activation and each reminder, the shared script starts [image assessment](../smoke_alarms_README.md#scriptanalyse_smoke_alarm_image) for each affected room in the background. A camera or Ollama failure cannot block the smoke notification, Alexa announcement, timer or heating and hot-water actions. CO alerts skip image assessment.

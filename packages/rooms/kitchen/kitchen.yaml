@@ -951,44 +951,12 @@ automation:
         to: "on"
     conditions: []
     actions:
-      - variables:
-          file_name: "{{ now().strftime('%Y-%m-%d %H.%M.%S') }}.jpg"
-      - action: camera.snapshot
-        target:
-          entity_id: camera.kitchen_high_resolution_channel
-        data:
-          filename: "{{states('input_text.camera_external_folder_path')}}/kitchen/{{file_name}}"
-      - parallel:
-          - action: script.alexa_announce
-            data:
-              message: >-
-                Warning! Kitchen smoke alarm triggered.
-              suppress_if_quiet: false
-          - action: script.send_home_log_with_local_attachments
-            data:
-              message: "⚠️ Smoke alarm triggered ⚠️"
-              title: "⚠️ 🧑‍🍳 Kitchen ⚠️"
-              suppress_if_quiet: false
-              priority: high
-              filePath: "{{states('input_text.camera_external_folder_path')}}/kitchen/{{file_name}}"
-              people:
-                entity_id:
-                  - person.danny
-                  - person.terina
-                  - person.leo
-          - action: timer.start
-            target:
-              entity_id: timer.check_smoke_alarms
-            data:
-              duration: "00:01:00"
       - action: script.turn_on
-        continue_on_error: true
         target:
-          entity_id: script.analyse_smoke_alarm_image
+          entity_id: script.check_smoke_alarms
         data:
           variables:
             alarm_entity: binary_sensor.kitchen_smoke_alarm_smoke
-            file_path: "{{states('input_text.camera_external_folder_path')}}/kitchen/{{file_name}}"
     mode: single
   # region Kettle
   - id: "1759577733332"
