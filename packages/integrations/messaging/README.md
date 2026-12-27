@@ -276,9 +276,9 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 
 | Behavior | Details |
 |----------|---------|
-| Recipient branch | The YAML has a Danny branch that runs when `people.entity_id` matches `person.danny`. |
+| Recipient branch | The YAML has a Danny branch that runs when `people.entity_id` includes `person.danny`, or when no people are given. |
 | Message contents | Danny-specific items and shared items are combined into one direct notification titled `Delayed Announcements`. |
-| Completion | When `test` is false, Danny-specific items from Danny's list and all shared items are marked complete. |
+| Completion | When `test` is false, Danny's items and all shared items are marked complete by `uid` after they are sent. Shared items stay stored if nobody was sent them. |
 | Test mode | When `test` is true, matching items are sent but not completed. |
 
 ## Technical Reference
