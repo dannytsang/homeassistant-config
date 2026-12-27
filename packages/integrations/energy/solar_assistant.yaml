@@ -847,20 +847,17 @@ script:
 
             sequence:
               - if:
-                  - or:
-                      - not:
-                          - condition: state
-                            entity_id: sensor.growatt_sph_inverter_mode
-                            state: "Load first"
-                      - not:
-                          - condition: state
-                            entity_id: sensor.growatt_sph_inverter_mode
-                            state: "Maintain"
+                  - not:
+                      - condition: state
+                        entity_id: sensor.growatt_sph_inverter_mode
+                        state:
+                          - "Load first"
+                          - "Maintain"
                 then:
                   - action: script.send_direct_notification
                     data:
                       message: >-
-                        In {{ states('predbat.status') }} but inverter is not in grid first({{ states('sensor.growatt_sph_inverter_mode') }})
+                        In {{ states('predbat.status') }} but inverter is not in Load first or Maintain ({{ states('sensor.growatt_sph_inverter_mode') }}).
                       title: "Predbat"
                       people:
                         entity_id:

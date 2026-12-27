@@ -60,6 +60,8 @@ automation:
     triggers:
       - trigger: numeric_state
         entity_id: sensor.ecoflow_solar_excess
+        # Excess is in kW, threshold is in W
+        value_template: "{{ state.state|float(0) * 1000 }}"
         above: input_number.ecoflow_charge_solar_threshold
         for:
           hours: 0
@@ -1272,6 +1274,8 @@ script:
                 state: "on"
               - condition: numeric_state
                 entity_id: sensor.ecoflow_solar_excess
+                # Excess is in kW, threshold is in W
+                value_template: "{{ state.state|float(0) * 1000 }}"
                 above: input_number.ecoflow_charge_solar_threshold
               - or:
                   - condition: state
@@ -1571,6 +1575,8 @@ script:
                 conditions:
                   - condition: numeric_state
                     entity_id: sensor.ecoflow_solar_excess
+                    # Excess is in kW, threshold is in W
+                    value_template: "{{ state.state|float(0) * 1000 }}"
                     above: input_number.ecoflow_charge_solar_threshold
                 sequence:
                   - action: script.send_direct_notification
@@ -1579,7 +1585,7 @@ script:
                         Solar detected!
 
 
-                        {{ states('sensor.ecoflow_solar_excess') > states('input_number.ecoflow_charge_solar_threshold') }}
+                        {{ (states('sensor.ecoflow_solar_excess')|float(0) * 1000)|round(0) }}w > {{ states('input_number.ecoflow_charge_solar_threshold')|float(0)|round(0) }}w
                       title: Ecoflow
                       people:
                         entity_id:

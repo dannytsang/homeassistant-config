@@ -56,7 +56,7 @@ flowchart TB
 
 ## Boost Decision Tree
 
-`script.hvac_check_eddi_boost_hot_water` uses first-match-wins ordering.
+`script.hvac_check_eddi_boost_hot_water` uses first-match-wins ordering. If the rate is unavailable, the rate branches are skipped, so a missing rate is never treated as free electricity. The scheduled, cut-off and Normal-mode branches still apply.
 
 ```mermaid
 flowchart TD
