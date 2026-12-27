@@ -551,6 +551,11 @@ script:
                       log_level: "Normal"
                   - action: script.set_alarm_to_home_mode
         default:
+          - action: script.get_clock_emoji
+            data:
+              hour: "{{ now().strftime('%I') | int }}"
+              minute: "{{ now().minute | int }}"
+            response_variable: clock_result
           - action: script.send_direct_notification
             data:
               message: >-
@@ -575,8 +580,14 @@ script:
     alias: Unlocked Door Or Window Notification
     description: Get and send notification when an alarmed door or window is still open.
     sequence:
+      - action: script.get_clock_emoji
+        data:
+          hour: "{{ now().strftime('%I') | int }}"
+          minute: "{{ now().minute | int }}"
+        response_variable: clock_result
       - action: script.send_direct_notification
         data:
+          suppress_if_quiet: false
           message: >-
             {{ clock_result.emoji }}
             Did not turned on because the following:
