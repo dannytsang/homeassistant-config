@@ -100,7 +100,10 @@ script:
           v_priority: "{{ (priority | default('normal')) }}"
           v_suppress_if_quiet: "{{ (suppress_if_quiet | default(true)) }}"
           persons: >-
-            {{ people|default(namespace(entity_id=['person.danny', 'person.terina', 'person.leo', 'person.ashlee']), true) }}
+            {% set selected = people | default('', true) %}
+            {% set ids = selected.entity_id if selected is mapping else selected %}
+            {{ {'entity_id': ([ids] if ids is string else ids) if ids
+                else ['person.danny', 'person.terina', 'person.leo', 'person.ashlee']} }}
       - if:
           - or:
               - alias: Outside quiet hours
