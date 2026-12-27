@@ -18,7 +18,7 @@ Integration: [ring-mqtt](https://github.com/tsightler/ring-mqtt)
 | Door/window safety | Open alarmed doors or windows block normal overnight arming and notify Danny and Terina. |
 | Presence logic | `script.arm_alarm_overnight` compares home state and distance-from-home sensors for Danny, Terina, and Leo. |
 | Final check | At 02:05, a final safety-net check can notify, flash bedroom lights blue, arm home mode, and lock the front door depending on doors/windows and adult presence. |
-| Triggered alarm | A triggered alarm sends direct, actionable, and high-priority Home Assistant notifications. |
+| Triggered alarm | A triggered alarm sends direct, actionable, and critical Home Assistant notifications. The direct message also goes out in quiet hours. |
 | Ring MQTT recovery | If the alarm panel is unavailable for 5 minutes, the Ring MQTT add-on is restarted and success/failure is logged. |
 
 ## How Overnight Arming Works
@@ -77,7 +77,7 @@ flowchart TD
 | `Alarm: Armed` | Alarm panel changes to `armed_away` | Alarm automations enabled | Logs away-mode arming and camera text to the home log. |
 | `Alarm: Disconnected` | Alarm panel is `unavailable` for 1 minute | Alarm automations enabled | Sends Danny and Terina a direct notification. |
 | `Alarm: Disconnected For A Period Of Time` | Alarm panel is `unavailable` for 5 minutes | Alarm automations enabled | Logs, restarts add-on `fdb328a7_ring_mqtt`, waits for recovery, then logs success or failure. |
-| `Alarm: Triggered` | Alarm panel changes to `triggered` | Alarm automations enabled | Sends direct notifications to Danny, Terina, and Leo; sends Danny and Terina a Yes/No actionable notification; posts a high-priority Home Assistant direct notification. |
+| `Alarm: Triggered` | Alarm panel changes to `triggered` | Alarm automations enabled | Sends direct notifications to Danny, Terina, and Leo; sends Danny and Terina a Yes/No actionable notification; posts a critical Home Assistant direct notification. |
 
 ## Scripts
 
@@ -114,7 +114,7 @@ Power-user detail: each person is represented as `[home, far_away]`, where `far_
 | `script.send_to_home_log` | Normal/debug logging. |
 | `script.send_direct_notification` | Direct resident notifications. |
 | `script.send_actionable_notification_with_2_buttons` | Triggered-alarm Yes/No prompt. |
-| `script.post_home_assistant_direct_notification` | High-priority triggered-alarm notification. |
+| `script.post_home_assistant_direct_notification` | Critical triggered-alarm notification. |
 | `script.get_clock_emoji` | Clock emoji used in some late-night messages. |
 | `script.set_central_heating_to_home_mode` | Heating response after disarm. |
 | `script.lock_front_door` | Door locking during arming routines. |
