@@ -73,7 +73,7 @@ flowchart TB
 | 7 | Target-rate charging enabled and import rate is below target | Charge to 100% in `Battery first`. |
 | 8 | Predbat status is `Demand` and Predbat automations enabled | Switch to `Load first` if needed. |
 | 9 | Predbat status is `Exporting` and Predbat automations enabled | Switch to `Grid first` if needed. |
-| 10 | Predbat status is `Hold charging` and Predbat automations enabled | Notify Danny if inverter is not in an accepted mode. |
+| 10 | Predbat status is `Hold charging` and Predbat automations enabled | Notify Danny if inverter is in neither `Load first` nor `Maintain`. |
 | 11 | Solar Assistant automations enabled and inverter is not `Load first` | Switch to `Load first`. |
 
 ## Sensors
