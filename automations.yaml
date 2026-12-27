@@ -27,3 +27,138 @@
         message: Potential leak has stopped
         log_level: Normal
   mode: single
+- id: "1789930153094"
+  alias: "Porch: Smart Event Received"
+  description: ""
+  triggers:
+    - trigger: event.received
+      target:
+        entity_id: event.doorbell_smart_detection
+      options:
+        event_type:
+          - person
+          - car
+          - face
+  conditions: []
+  actions:
+    - variables:
+        device: "{{ trigger.to_state.friendly_name }}"
+        device_name: "{{ {'Doorbell Smart detection': 'front_door', 'driveway':
+          'driveway'}[device] | default('unknown') }}"
+        delivery_image:
+          "{{states('input_text.camera_external_folder_path')}}/{{ device_name
+          }}/latest_test.jpg"
+    - parallel:
+        - action: script.send_to_home_log
+          metadata: {}
+          data:
+            log_level: Debug
+            message: Smart detection event triggered
+            title: Porch
+        - sequence:
+            - action: camera.snapshot
+              target:
+                entity_id: camera.doorbell_high_resolution_channel
+              data:
+                filename: "{{ delivery_image }}"
+            - action: llmvision.stream_analyzer
+              data:
+                store_in_timeline: true
+                use_memory: false
+                duration: 6
+                max_frames: 3
+                target_width: 896
+                max_tokens: 400
+                include_filename: false
+                generate_title: false
+                expose_images: true
+                image_entity:
+                  - camera.doorbell_high_resolution_channel
+                provider: 01MAVP1H4HBDEEP330Y78JYX3Z
+                model: qwen3.8:27b
+                response_format: json
+                structure:
+                  "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"delivery_score\":
+                  {\n      \"type\": \"integer\",\n      \"minimum\": 0,\n      \"maximum\":
+                  100\n    },\n    \"delivery\": {\n      \"type\": \"boolean\"\n    },\n
+                  \   \"company\": {\n      \"type\": \"string\"\n    },\n    \"company_score\":
+                  {\n      \"type\": \"integer\",\n      \"minimum\": 0,\n      \"maximum\":
+                  100\n    },\n    \"person_present\": {\n      \"type\": \"boolean\"\n
+                  \   },\n    \"vehicle_present\": {\n      \"type\": \"boolean\"\n    },\n
+                  \   \"carrying_items\": {\n      \"type\": \"boolean\"\n    },\n    \"approaching_property\":
+                  {\n      \"type\": \"boolean\"\n    },\n    \"item_left\": {\n      \"type\":
+                  \"boolean\"\n    },\n    \"evidence\": {\n      \"type\": \"array\",\n
+                  \     \"items\": {\n        \"type\": \"string\"\n      },\n      \"maxItems\":
+                  4\n    },\n    \"summary\": {\n      \"type\": \"string\"\n    }\n  },\n
+                  \ \"required\": [\n    \"delivery_score\",\n    \"delivery\",\n    \"company\",\n
+                  \   \"company_score\",\n    \"person_present\",\n    \"vehicle_present\",\n
+                  \   \"carrying_items\",\n    \"approaching_property\",\n    \"item_left\",\n
+                  \   \"evidence\",\n    \"summary\"\n  ],\n  \"additionalProperties\":
+                  false\n}"
+                message:
+                  "You are analysing a short sequence from a residential security
+                  camera.\nDetermine whether the activity is associated with a delivery
+                  to this property.\nAnalyse only what is visibly supported by the supplied
+                  frames. Do not invent details that cannot be seen.\nLook for evidence
+                  including: - a person approaching or entering the property - a person
+                  carrying parcels, boxes, bags, shopping, crates,\n  food or other goods\n-
+                  a person travelling between a vehicle and the property - a vehicle stopping
+                  for the apparent purpose of a delivery - an item being handed to someone
+                  at the property - an item being left at the door or elsewhere on the property
+                  - delivery uniforms, bags, crates or equipment - clearly visible company
+                  branding on a person or vehicle\nDo NOT classify an event as a delivery
+                  merely because: - a person walks past the property - a vehicle drives
+                  past or is parked nearby - a person is simply present outside - someone
+                  enters or leaves the house without visible\n  delivery evidence\n\nIdentify
+                  a delivery company only when there is visible evidence such as readable
+                  branding, a recognisable logo, distinctive delivery equipment, or multiple
+                  supporting visual cues.\nIn particular, do not identify Tesco merely because
+                  a vehicle uses colours similar to Tesco branding.\nScore the evidence
+                  as follows:\n0-19: No meaningful evidence of a delivery.\n20-39: Activity
+                  could be relevant but there is little delivery-specific evidence.\n40-59:
+                  Some delivery indicators are visible but the activity remains ambiguous.\n60-74:
+                  Several delivery indicators are visible and a delivery is reasonably likely.\n75-89:
+                  Strong delivery evidence such as carrying goods toward the property, unloading
+                  goods, or approaching the door from a delivery vehicle.\n90-100: Direct
+                  delivery evidence such as handing over goods, leaving goods at the property,
+                  or unmistakable delivery activity.\nSet delivery to true only when delivery_score
+                  is 60 or higher.\ncompany_score measures the strength of visible evidence
+                  for the identified company, not delivery confidence.\nUse \"unknown\"
+                  when the company cannot be supported visually.\nevidence must contain
+                  at most four short factual observations.\nsummary must be one short sentence."
+              response_variable: analysis
+            - choose:
+                - conditions:
+                    - condition: template
+                      value_template:
+                        "{{\n  analysis.structured_response is defined\n  and
+                        analysis.structured_response.delivery | default(false)\n  and analysis.structured_response.delivery_score
+                        | int(0) >= 50\n}}"
+                  sequence:
+                    - action: script.send_home_log_with_local_attachments
+                      data:
+                        message: "{{ analysis.structured_response.summary }}"
+                        title:
+                          "{% set result = analysis.structured_response %} {% if\n  result.company
+                          | lower != 'unknown'\n  and result.company_score | int(0) >= 70\n%}\n
+                          \ {{ result.company }} delivery likely · {{ result.delivery_score
+                          }}/100\n{% else %}\n  Delivery likely · {{ result.delivery_score }}/100\n{%
+                          endif %}"
+                        filePath: "{{ delivery_image }}"
+                        people:
+                          - person.danny
+              default:
+                - action: script.send_home_log_with_local_attachments
+                  data:
+                    message: "{{ analysis.structured_response.summary }}"
+                    title:
+                      "{% set result = analysis.structured_response %} {% if\n  result.company
+                      | lower != 'unknown'\n  and result.company_score | int(0) >= 70\n%}\n
+                      \ {{ result.company }} delivery likely · {{ result.delivery_score }}/100\n{%
+                      else %}\n  Delivery likely · {{ result.delivery_score }}/100\n{% endif
+                      %}"
+                    filePath: "{{ delivery_image }}"
+                    people:
+                      - person.danny
+  mode: queued
+  max: 10
