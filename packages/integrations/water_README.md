@@ -12,8 +12,8 @@ The water package combines moisture sensors into one whole-house leak signal. Wh
 
 | Area | What Happens |
 |------|--------------|
-| Leak aggregation | `binary_sensor.house_leak_detected` turns `on` when any entity with `device_class: moisture` is `on`. |
-| Location list | The sensor's `locations` attribute lists the friendly names of all active moisture sensors. |
+| Leak aggregation | `binary_sensor.house_leak_detected` turns `on` when a moisture-class binary sensor reports wet. It excludes itself and the Ecowitt rain sensor (`binary_sensor.gw2000a_rain_state_piezo`). |
+| Location list | The sensor's `locations` attribute lists the friendly names of wet sensors using the same exclusions. |
 | Leak alert | A leak is logged and requests critical delivery even during quiet hours. The direct notification switch and individual platform preferences still apply. |
 | Leak cleared | Once the aggregate sensor stays `off` for 1 minute, the package logs and sends a resolved notification. |
 
@@ -21,7 +21,7 @@ The water package combines moisture sensors into one whole-house leak signal. Wh
 
 ```mermaid
 flowchart TD
-    Moisture[Any moisture-class entity] --> Template[binary_sensor.house_leak_detected]
+    Moisture[Monitored moisture sensors] --> Template[binary_sensor.house_leak_detected]
     Template -->|on| Alert[Water: Critical Leak Alert]
     Alert --> Log[send_to_home_log with locations]
     Alert --> Notify[send_direct_notification with critical priority and quiet hours override]
@@ -35,11 +35,11 @@ flowchart TD
 
 | Entity | Type | Purpose |
 |--------|------|---------|
-| `binary_sensor.house_leak_detected` | Template binary sensor | Whole-house leak sensor. It is `on` when any moisture-class entity is `on`. |
+| `binary_sensor.house_leak_detected` | Template binary sensor | Whole-house leak sensor. It is `on` when at least one monitored sensor is wet. |
 
 ### `locations` Attribute
 
-The template builds `locations` by iterating over all states with `attributes.device_class == 'moisture'` and collecting the friendly names for those currently `on`.
+If it is raining while a leak detector is wet, `locations` lists only the wet leak detectors. Once they are dry, the one-minute all-clear timer can run even if rain continues.
 
 Example output shape:
 

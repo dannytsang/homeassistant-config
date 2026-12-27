@@ -5,12 +5,16 @@ template:
       - name: House Leak Detected
         unique_id: 96bb0645-6a0a-4b13-9cd4-a17bdccf2809
         device_class: moisture
+        variables:
+          excluded_moisture_sensors:
+            - binary_sensor.house_leak_detected
+            - binary_sensor.gw2000a_rain_state_piezo
 
         state: >-
           {{
             states.binary_sensor
             | selectattr('attributes.device_class', 'eq', 'moisture')
-            | rejectattr('entity_id', 'eq', 'binary_sensor.house_leak_detected')
+            | rejectattr('entity_id', 'in', excluded_moisture_sensors)
             | selectattr('state', 'eq', 'on')
             | list
             | count > 0
@@ -21,7 +25,7 @@ template:
             {{
               states.binary_sensor
               | selectattr('attributes.device_class', 'eq', 'moisture')
-              | rejectattr('entity_id', 'eq', 'binary_sensor.house_leak_detected')
+              | rejectattr('entity_id', 'in', excluded_moisture_sensors)
               | selectattr('state', 'eq', 'on')
               | map(attribute='attributes.friendly_name')
               | list
