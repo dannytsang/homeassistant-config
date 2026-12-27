@@ -85,7 +85,7 @@ flowchart TD
 | No alert when a detector activates | Confirm the matching `binary_sensor.nest_protect_*_status` entity changed to `on` and review that automation trace. |
 | Heating did not turn off | Check `script.set_central_heating_to_off`; this package only calls the script. |
 | Heating or hot water stays off | Turn off `input_boolean.boiler_safety_lockout` once the boiler is safe to use. The heating schedule resumes within five minutes and hot water at its next scheduled start. |
-| The helper is missing | Reload input booleans or restart Home Assistant. The Git pull automation does not reload helpers. |
+| The helper is missing | The Git pull automation reloads input helpers after each pull. If it did not run, reload input booleans or restart Home Assistant. |
 | Duplicate hazard ignored | Automations run in `single` mode, so a second trigger can be ignored while the first run is still active. |
 
 ## Smoke image assessment
