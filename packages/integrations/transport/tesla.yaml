@@ -29,15 +29,21 @@ automation:
       - trigger: time
         at: "23:00:00"
     conditions:
-      - condition: state
-        entity_id: binary_sensor.model_3_windows
-        state: "on"
+      - or:
+          - condition: state
+            entity_id: binary_sensor.tesla_windows_open
+            state: "on"
+          - condition: state
+            entity_id: binary_sensor.tesla_windows_open_2
+            state: "on"
     actions:
       - action: script.send_direct_notification
         metadata: {}
         data:
           title: "Car :car:"
-          message: "Model 3 windows 🪟 are open."
+          message: >-
+            {% set cars = {'binary_sensor.tesla_windows_open': 'Model Y', 'binary_sensor.tesla_windows_open_2': 'Model 3'} %}
+            {{ cars.items()|selectattr(0, 'is_state', 'on')|map(attribute=1)|join(' and ') }} windows 🪟 are open.
           people:
             entity_id:
               - person.danny
@@ -1272,24 +1278,22 @@ template:
       - trigger: state
         entity_id:
           - sensor.tesla_charger_power
-          - switch.model_y_charger
     binary_sensor:
       - name: "Tesla Charging"
         unique_id: 38c00574-6feb-4712-8089-24f84291ad69
         state: >-
-          {{ states('sensor.tesla_charger_power')|float(0) > 0 or states('switch.model_y_charger') == 'off' }}
+          {{ states('sensor.tesla_charger_power')|float(0) > 0 }}
         availability: >-
-          {{ states('sensor.tesla_charger_power')|is_number and states('switch.model_y_charger') != 'unavailable' }}
+          {{ states('sensor.tesla_charger_power')|is_number }}
   # Car 2
   - trigger:
       - trigger: state
         entity_id:
           - sensor.tesla_charger_power_2
-          - switch.model_3_charger
     binary_sensor:
       - name: "Tesla Charging"
         unique_id: 6389f66e-f7ce-4b3e-9b41-e006c4f713ea
         state: >-
-          {{ states('sensor.tesla_charger_power_2')|float(0) > 0 or states('switch.model_3_charger') == 'off' }}
+          {{ states('sensor.tesla_charger_power_2')|float(0) > 0 }}
         availability: >-
-          {{ states('sensor.tesla_charger_power_2')|is_number and states('switch.model_3_charger') != 'unavailable' }}
+          {{ states('sensor.tesla_charger_power_2')|is_number }}

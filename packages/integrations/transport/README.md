@@ -2,7 +2,7 @@
 
 # Transport Package Documentation
 
-The transport packages cover Tesla vehicle telemetry/control and reusable Google Maps travel-time calculation. For everyday use, this means the house can log TeslaUSB archive events, warn if Model 3 windows are open at night, notify Terina about free or negative-rate charging opportunities, and calculate traffic-aware journey times for automations or scripts.
+The transport packages cover Tesla vehicle telemetry/control and reusable Google Maps travel-time calculation. For everyday use, this means the house can log TeslaUSB archive events, warn if either car has windows open at night, notify Terina about free or negative-rate charging opportunities, and calculate traffic-aware journey times for automations or scripts.
 
 This documentation covers both YAML files in this folder:
 
@@ -16,7 +16,7 @@ This documentation covers both YAML files in this folder:
 | Area | What Happens |
 |------|--------------|
 | TeslaUSB | A local-only `teslausb` webhook logs archive messages to the home log. |
-| Security | At 23:00, Danny is notified if `binary_sensor.model_3_windows` is open. |
+| Security | At 23:00, Danny is notified if either car has open windows. |
 | Charging rates | `script.tesla_notify_low_electricity_rates` notifies Terina when the Model Y should be plugged in during free or negative rates. |
 | TeslaMate telemetry | MQTT entities expose state, location, battery, charging, climate, security, TPMS, and active-route data for two TeslaMate cars. |
 | Google Travel | `script.calculate_travel` updates `sensor.google_travel_time_by_car`, logs the route, and returns a journey object. |
@@ -29,7 +29,7 @@ flowchart TB
     TeslaAPI[Tesla integration entities] --> ChargeScript[Low-rate charging notification]
     Octopus[Octopus current rate] --> ChargeScript
     TeslaUSB[TeslaUSB webhook] --> HomeLog[Home log]
-    Model3Windows[binary_sensor.model_3_windows] --> WindowAlert[23:00 window alert]
+    CarWindows[TeslaMate windows open sensors] --> WindowAlert[23:00 window alert]
 
     TravelInputs[Origin and destination fields] --> TravelScript[script.calculate_travel]
     TravelScript --> GoogleSensor[sensor.google_travel_time_by_car]
@@ -42,10 +42,10 @@ flowchart TB
 
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
-| Automations | 2 | TeslaUSB home-log webhook and nightly Model 3 window alert. |
+| Automations | 2 | TeslaUSB home-log webhook and nightly car window alert. |
 | Script | 1 | Low/free electricity-rate notification logic for Terina. |
 | MQTT entities | Repeated for car 1 and car 2 | TeslaMate telemetry for Model Y and Model 3. |
-| Template binary sensors | 2 | Charging-state helpers for Model Y and Model 3 charger switches. |
+| Template binary sensors | 2 | Charging-state helpers for Model Y and Model 3. |
 
 ### `google_travel.yaml`
 
@@ -61,7 +61,7 @@ flowchart TB
 | Automation or Script | Trigger/Input | Result |
 |----------------------|---------------|--------|
 | `Tesla: USB Archive` | Local webhook POST to `teslausb` | Logs `trigger.json.value2` to the home log with title `Tesla`. |
-| `Tesla: Windows Open At Night` | 23:00 daily and `binary_sensor.model_3_windows` is `on` | Sends Danny `Model 3 windows are open.` |
+| `Tesla: Windows Open At Night` | 23:00 daily and `binary_sensor.tesla_windows_open` (Model Y) or `binary_sensor.tesla_windows_open_2` (Model 3) is `on` | Tells Danny which car has open windows. |
 | `script.tesla_notify_low_electricity_rates` | Called with optional `current_electricity_import_rate` | Notifies Terina if rates are below/equal to 0 and the Tesla tracker conditions match. |
 
 ```mermaid
@@ -101,8 +101,8 @@ Power-user note: many car 2 MQTT entities use the same `default_entity_id` as ca
 
 | Entity Name | Source Inputs | State Logic |
 |-------------|---------------|-------------|
-| `Tesla Charging` for Model Y | `sensor.tesla_charger_power`, `switch.model_y_charger` | On when charger power is above 0 or the charger switch is `off`. |
-| `Tesla Charging` for Model 3 | `sensor.tesla_charger_power_2`, `switch.model_3_charger` | On when charger power is above 0 or the charger switch is `off`. |
+| `Tesla Charging` for Model Y | `sensor.tesla_charger_power` | On when charger power is above 0. |
+| `Tesla Charging` for Model 3 | `sensor.tesla_charger_power_2` | On when charger power is above 0. |
 
 ### Google Travel
 
@@ -119,7 +119,7 @@ Power-user note: many car 2 MQTT entities use the same `default_entity_id` as ca
 | Issue | Check |
 |-------|-------|
 | TeslaUSB logs missing | Webhook ID `teslausb`, local-only access, and TeslaUSB payload field `value2`. |
-| Night window alert missing | `binary_sensor.model_3_windows` state at 23:00 and mobile notification delivery. |
+| Night window alert missing | `binary_sensor.tesla_windows_open` and `binary_sensor.tesla_windows_open_2` state at 23:00 and mobile notification delivery. |
 | Charging-rate notification missing | Rate passed to script, `device_tracker.tesla_2`, `sensor.tesla_model_y_home_location_distance`, and `person.terina`. |
 | TeslaMate entities unavailable | TeslaMate, MQTT broker, and topics under `teslamate/cars/1/` and `teslamate/cars/2/`. |
 | Travel time is unknown | Google Travel Time integration, API key/billing, and `input_text` origin/destination values. |
