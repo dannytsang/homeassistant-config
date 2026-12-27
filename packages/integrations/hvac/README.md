@@ -92,7 +92,7 @@ This file is the TRV and radiator-monitoring layer.
 
 ### Central Heating Schedule
 
-`HVAC: Heating Turned On` runs when `schedule.central_heating` turns on and every 5 minutes while the schedule is active. It calls `script.check_and_run_central_heating` if the thermostat is not already in heat mode or its temperature differs from the active schedule slot.
+`HVAC: Heating Turned On` runs when `schedule.central_heating` turns on and every 5 minutes while the schedule is active. It calls `script.check_and_run_central_heating` if the thermostat is not already in heat mode or its temperature differs from the active schedule slot. It waits while the conservatory door is open or the heating is being boosted.
 
 ```mermaid
 flowchart TD
