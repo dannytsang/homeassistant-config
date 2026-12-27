@@ -19,7 +19,7 @@ For non-technical users, the important behavior is:
 | Family calendar | Events on `calendar.family` trigger a reminder 1 hour before the event starts. |
 | Children calendar start | Events on `calendar.tsang_children` trigger a reminder 1 hour before the event starts. |
 | Children calendar end | Events on `calendar.tsang_children` trigger a reminder 30 minutes before the event ends. |
-| Travel details | If an event has a location, the notification includes car travel details and a leave time. |
+| Travel details | If an event has a location, the notification includes car travel details and a leave time. The leave time is the event time minus the car journey time and both travel buffers. If there is no journey time, the message says the leave time is unknown. |
 | Long journeys | If the car distance sensor reports at least 30 km, transit travel details are appended too. |
 
 ## How Calendar Notifications Work
@@ -107,6 +107,6 @@ Both scripts define the same fields:
 | Travel details are missing | Confirm the event has a `location` field and `script.calculate_travel` returned data. |
 | Notification goes only to Danny | That is expected for timed events without a location. |
 | Transit details are missing | Check the `distance` attribute on `sensor.google_travel_time_by_car`; transit is only included when its numeric value is at least 30. |
-| Leave time looks wrong | Check `input_datetime.travel_start_time_buffer` and `input_datetime.travel_end_time_buffer`. |
+| Leave time looks wrong | Check `sensor.google_travel_time_by_car`, `input_datetime.travel_start_time_buffer` and `input_datetime.travel_end_time_buffer`. |
 
 *Last updated: 2026-06-27*
