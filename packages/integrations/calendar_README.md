@@ -18,7 +18,7 @@ For non-technical users, the important behavior is:
 |------|--------------|
 | Family calendar | Events on `calendar.family` trigger a reminder 1 hour before the event starts. |
 | Children calendar start | Events on `calendar.tsang_children` trigger a reminder 1 hour before the event starts. |
-| Children calendar end | Events on `calendar.tsang_children` trigger a reminder 1 hour before the event ends. |
+| Children calendar end | Events on `calendar.tsang_children` trigger a reminder 30 minutes before the event ends. |
 | Travel details | If an event has a location, the notification includes car travel details and a leave time. The leave time is the event time minus the car journey time and both travel buffers. If there is no journey time, the message says the leave time is unknown. |
 | Long journeys | If the car distance sensor reports at least 30 km, transit travel details are appended too. |
 
@@ -65,7 +65,7 @@ Power-user note: `calendar_event_ended` defines an `excluded_event_names` variab
 |----|-------|----------|---------|--------|------|
 | `1654008759007` | `Calendar: Family` | `calendar.family` | Event start, offset `-1:0:0` | Calls `script.calendar_event_started` | `queued` |
 | `1654008759008` | `Calendar: Children Start Event` | `calendar.tsang_children` | Event start, offset `-1:0:0` | Calls `script.calendar_event_started` | `queued` |
-| `1654008759009` | `Calendar: Children End Event` | `calendar.tsang_children` | Event end, offset `-1:0:0` | Calls `script.calendar_event_ended` | `queued` |
+| `1654008759009` | `Calendar: Children End Event` | `calendar.tsang_children` | Event end, offset `-0:30:0` | Calls `script.calendar_event_ended` | `queued` |
 
 All three automations store 20 traces.
 
