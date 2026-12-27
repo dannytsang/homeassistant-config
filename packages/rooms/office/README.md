@@ -218,7 +218,7 @@ sequenceDiagram
     Steam->>SteamPkg: game attribute changes
     SteamPkg->>Log: Log game and image when notifications enabled
     Steam->>Office: game becomes ARC Raiders
-    Office->>Blinds: Close cover when PC is home and blinds are open enough
+    Office->>Blinds: Set tilt 0 when PC is home, blinds are above 25 percent, and window is closed
 ```
 
 | Event | Result |

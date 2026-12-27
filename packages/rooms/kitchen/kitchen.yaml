@@ -570,6 +570,52 @@ automation:
                 entity_id:
                   - person.danny
     mode: single
+  # EcoFlow automations switch this plug off on purpose to run from the battery, and back on when
+  # the battery is low. Only alert when they are disabled, as nothing will turn the plug back on.
+  - id: "1798390800016"
+    alias: "Kitchen: Fridge Freezer Plug Left Off"
+    description: ""
+    triggers:
+      - trigger: state
+        entity_id: switch.ecoflow_kitchen_plug
+        to: "off"
+        for:
+          hours: 0
+          minutes: 2
+          seconds: 0
+      - trigger: state
+        entity_id: input_boolean.enable_ecoflow_automations
+        to: "off"
+        for:
+          hours: 0
+          minutes: 2
+          seconds: 0
+    conditions:
+      - condition: state
+        entity_id: switch.ecoflow_kitchen_plug
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.enable_ecoflow_automations
+        state: "off"
+    actions:
+      - parallel:
+          - action: script.send_to_home_log
+            data:
+              message: Fridge Freezer plug is off and EcoFlow automations are disabled.
+              title: "🧑‍🍳 Kitchen"
+              log_level: "Normal"
+          - action: script.send_actionable_notification_with_2_buttons
+            data:
+              message: Fridge Freezer plug is off and EcoFlow automations are disabled. Turn on?
+              title: "🧑‍🍳 Kitchen"
+              people:
+                entity_id:
+                  - person.danny
+              action1_title: "Yes"
+              action1_name: switch_on_fridge_freezer
+              action2_title: "No"
+              action2_name: ignore
+    mode: single
   - id: "1688681085048"
     alias: "Kitchen: Low Water Softener Salt"
     description: ""
@@ -596,9 +642,13 @@ automation:
     alias: "Kitchen: No Water Softener Salt"
     description: ""
     triggers:
-      - trigger: state
+      - trigger: numeric_state
         entity_id: sensor.water_softener_salt_level_average
-        to: input_number.no_water_softener_salt_level
+        above: input_number.no_water_softener_salt_level
+        for:
+          hours: 2
+          minutes: 0
+          seconds: 0
     conditions: []
     actions:
       - action: script.send_direct_notification

@@ -120,9 +120,9 @@ script:
                           response_variable: travel
                     - variables:
                         buffer_start_time_minutes: >-
-                          {{ as_timedelta(states('input_datetime.travel_start_time_buffer'), timedelta(0)).total_seconds() / 60 }}
+                          {{ (as_timedelta(states('input_datetime.travel_start_time_buffer')) or timedelta(0)).total_seconds() / 60 }}
                         buffer_end_time_minutes: >-
-                          {{ as_timedelta(states('input_datetime.travel_end_time_buffer'), timedelta(0)).total_seconds() / 60 }}
+                          {{ (as_timedelta(states('input_datetime.travel_end_time_buffer')) or timedelta(0)).total_seconds() / 60 }}
                     - action: script.send_direct_notification
                       data:
                         message: >-
@@ -242,7 +242,8 @@ script:
                           response_variable: travel
                     - variables:
                         buffer_start_time_minutes: >-
-                          {{ (as_timedelta(states('input_datetime.travel_start_time_buffer')) or timedelta(0)).total_seconds() / 60 }}buffer_end_time_minutes: >-
+                          {{ (as_timedelta(states('input_datetime.travel_start_time_buffer')) or timedelta(0)).total_seconds() / 60 }}
+                        buffer_end_time_minutes: >-
                           {{ (as_timedelta(states('input_datetime.travel_end_time_buffer')) or timedelta(0)).total_seconds() / 60 }}
                     - action: script.send_direct_notification
                       data:

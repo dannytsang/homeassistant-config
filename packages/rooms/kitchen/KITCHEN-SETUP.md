@@ -59,7 +59,7 @@ Important lighting entities:
 
 | Appliance | Setup Notes |
 |-----------|-------------|
-| Fridge/freezer | Door contacts must report `off` closed and `on` open. EcoFlow plug unavailability for 2 minutes is treated as a fault. |
+| Fridge/freezer | Door contacts must report `off` closed and `on` open. EcoFlow plug unavailability for 2 minutes is treated as a fault. The plug being off is only a fault when EcoFlow automations are disabled, because they switch it off on purpose. |
 | Oven | Preheat is inferred when `sensor.oven_channel_1_power` drops below 100 W while `input_boolean.oven_preheated` is off. The oven is considered powered when template power is at least 14 W. |
 | Dishwasher | The template sensor turns on when power is above 3 W for 1 minute and off when below 4 W for 20 seconds. The cycle helper is reset after the dishwasher has been off for 31 minutes. |
 | Kettle | Boiled state is detected when `sensor.kettle_status` changes from `heating` to `standby`. |
