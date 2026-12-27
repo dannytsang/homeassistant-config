@@ -53,6 +53,9 @@ automation:
       - condition: state
         entity_id: input_boolean.enable_central_heating_automations
         state: "on"
+      - alias: Boiler safety lockout is off
+        condition: template
+        value_template: "{{ not is_state('input_boolean.boiler_safety_lockout', 'on') }}"
     actions:
       - action: script.check_and_run_central_heating
         data: {}
@@ -538,6 +541,16 @@ script:
       stored_traces: 40
     sequence:
       - choose:
+          - alias: Boiler safety lockout is on
+            conditions:
+              - condition: template
+                value_template: "{{ is_state('input_boolean.boiler_safety_lockout', 'on') }}"
+            sequence:
+              - action: script.send_to_home_log
+                data:
+                  message: "Boiler safety lockout is on. Skipping turning on central heating."
+                  title: "♨️ :droplet: Boiler"
+                  log_level: "Normal"
           - conditions:
               - condition: state
                 entity_id: input_select.home_mode
@@ -651,6 +664,16 @@ script:
     icon: mdi:water-boiler
     sequence:
       - choose:
+          - alias: Boiler safety lockout is on
+            conditions:
+              - condition: template
+                value_template: "{{ is_state('input_boolean.boiler_safety_lockout', 'on') }}"
+            sequence:
+              - action: script.send_to_home_log
+                data:
+                  message: "Boiler safety lockout is on. Skipping turning on hot water."
+                  title: "♨️ :droplet: Boiler"
+                  log_level: "Normal"
           - alias: Integration unavailable
             conditions:
               - condition: state

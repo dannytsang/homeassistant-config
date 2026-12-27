@@ -87,7 +87,7 @@ flowchart TD
 | `script.set_alarm_to_disarmed_mode` | `single` | If not already `disarmed`, logs and calls `alarm_control_panel.alarm_disarm`. |
 | `script.set_alarm_to_home_mode` | `single` | If not already `armed_home`, logs and calls `alarm_control_panel.alarm_arm_home`. |
 | `script.arm_alarm_overnight` | `single` | Applies the overnight presence/distance decision tree, then logs, arms home mode, locks the front door, or notifies depending on the branch. |
-| `script.unlocked_door_or_window_notification` | `single` | Sends a direct notification that names the still-open alarmed door or window. |
+| `script.unlocked_door_or_window_notification` | `single` | Sends a direct notification that names the still-open alarmed door or window, including during quiet hours, then turns the bedroom lights blue. |
 
 ## `arm_alarm_overnight` Decision Tree
 
