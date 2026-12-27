@@ -41,7 +41,7 @@ flowchart TB
 | Automation | ID | Trigger | Result |
 |------------|----|---------|--------|
 | `HVAC: Heating Mode Changed To Automatic` | `1666470473973` | `climate.hive_climate` becomes `auto` | Sends Danny a direct warning if central-heating automations are enabled. |
-| `HVAC: Heating Turned On` | `1666470473974` | `schedule.central_heating` on, or every 5 minutes | Calls `script.check_and_run_central_heating` when schedule is active and thermostat mode/temperature need updating. |
+| `HVAC: Heating Turned On` | `1666470473974` | `schedule.central_heating` on, or every 5 minutes | Calls `script.check_and_run_central_heating` when schedule is active, thermostat mode/temperature need updating and the boiler safety lockout is off. |
 | `HVAC: Heating Turned Off` | `1666470473975` | `schedule.central_heating` off | Sets `climate.hive_climate` to heat at 7 C, unless home mode is `Holiday`. |
 | `HVAC: Unavailable` | `1740955286496` | `climate.hive_climate` unavailable for 1 hour | Notifies Danny and Terina. |
 | `HVAC: Hot Water Mode Changed` | `1666470473972` | `select.hive_water_mode` turns `on` | Logs the mode; in `Holiday` mode, notifies Danny and turns hot water off. |
@@ -85,6 +85,7 @@ Heating history uses `sensor.thermostat_action == heating`. Hot-water history us
 |-------|-------|
 | Heating schedule ignored | `input_boolean.enable_central_heating_automations`, `schedule.central_heating`, and `input_select.home_mode`. |
 | Heating target not updating | Active schedule slot `temperature` attribute and `climate.hive_climate` state. |
+| Heating and hot water stay off | `input_boolean.boiler_safety_lockout`. A carbon monoxide alarm turns it on and only a person turns it off. |
 | Hot water does not turn on | `input_boolean.enable_hot_water_automations`, `schedule.hot_water`, `select.hive_water_mode`, and Eddi cutoff comparison. |
 | Hot-water failure alert | `sensor.central_heating_pump_temperature` after the 30-minute timer. |
 | Hive offline alerts | `climate.hive_climate` availability and Hive local thermostat integration. |

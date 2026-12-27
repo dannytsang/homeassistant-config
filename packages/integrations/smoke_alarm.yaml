@@ -10,15 +10,9 @@ automation:
         to: "on"
     conditions: []
     actions:
-      - parallel:
-          - action: script.send_direct_notification
-            data:
-              message: ":skull_and_crossbones: Carbon Monoxide detected on the living room."
-              title: ":skull_and_crossbones: CO Detected on the living room"
-          - action: script.set_central_heating_to_off
-            data: {}
-          - action: script.check_and_run_hot_water
-            data: {}
+      - action: script.carbon_monoxide_response
+        data:
+          location: "in the living room"
     mode: single
   - id: "1646778927330"
     alias: "Living Room: Smoked Detected"
@@ -32,7 +26,7 @@ automation:
       - parallel:
           - action: script.set_central_heating_to_off
             data: {}
-          - action: script.check_and_run_hot_water
+          - action: script.set_hot_water_to_off
             data: {}
           - action: script.turn_on
             target:
@@ -50,15 +44,9 @@ automation:
         to: "on"
     conditions: []
     actions:
-      - parallel:
-          - action: script.send_direct_notification
-            data:
-              title: ":skull_and_crossbones: CO Detected in the office"
-              message: ":skull_and_crossbones: Carbon Monoxide detected in the :office: office."
-          - action: script.set_central_heating_to_off
-            data: {}
-          - action: script.check_and_run_hot_water
-            data: {}
+      - action: script.carbon_monoxide_response
+        data:
+          location: "in the office"
     mode: single
   - id: "1646778909669"
     alias: "Office: Smoked Detected"
@@ -72,7 +60,7 @@ automation:
       - parallel:
           - action: script.set_central_heating_to_off
             data: {}
-          - action: script.check_and_run_hot_water
+          - action: script.set_hot_water_to_off
             data: {}
           - action: script.turn_on
             target:
@@ -90,15 +78,9 @@ automation:
         to: "on"
     conditions: []
     actions:
-      - parallel:
-          - action: script.send_direct_notification
-            data:
-              title: ":skull_and_crossbones: CO Detected on the stairs"
-              message: ":skull_and_crossbones: Carbon Monoxide detected on the stairs."
-          - action: script.set_central_heating_to_off
-            data: {}
-          - action: script.check_and_run_hot_water
-            data: {}
+      - action: script.carbon_monoxide_response
+        data:
+          location: "on the stairs"
     mode: single
   - id: "1646778927329"
     alias: "Stairs: Smoked Detected"
@@ -112,7 +94,7 @@ automation:
       - parallel:
           - action: script.set_central_heating_to_off
             data: {}
-          - action: script.check_and_run_hot_water
+          - action: script.set_hot_water_to_off
             data: {}
           - action: script.turn_on
             target:
@@ -121,3 +103,50 @@ automation:
               variables:
                 alarm_entity: binary_sensor.nest_protect_upstairs_smoke_status
     mode: single
+
+input_boolean:
+  # No initial value, so the lockout survives a restart.
+  boiler_safety_lockout:
+    name: Boiler Safety Lockout
+    icon: mdi:lock-alert
+
+script:
+  carbon_monoxide_response:
+    alias: Carbon Monoxide Response
+    icon: mdi:molecule-co
+    description: >-
+      Alert everyone and keep the boiler off. The lockout stays on until someone
+      turns off input_boolean.boiler_safety_lockout.
+    fields:
+      location:
+        description: Where carbon monoxide was detected.
+        example: in the office
+        required: true
+        selector:
+          text:
+    sequence:
+      # Lock first so a schedule cannot turn the boiler back on during the response.
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.boiler_safety_lockout
+        continue_on_error: true
+      - parallel:
+          - action: script.send_direct_notification
+            data:
+              title: "☠️ Carbon monoxide detected ☠️"
+              message: >-
+                Carbon monoxide detected {{ location }}. Get everyone outside into fresh air.
+                Heating and hot water will stay off until Boiler Safety Lockout is turned off in Home Assistant.
+              priority: critical
+              suppress_if_quiet: false
+              people:
+                entity_id:
+                  - person.danny
+                  - person.terina
+                  - person.leo
+                  - person.ashlee
+          - action: script.set_central_heating_to_off
+            data: {}
+          - action: script.set_hot_water_to_off
+            data: {}
+    mode: parallel
