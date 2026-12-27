@@ -19,9 +19,9 @@ For non-technical users, the important behavior is:
 | Area | What Happens |
 |------|--------------|
 | Motion lighting | Movement turns the conservatory light on when either light sensor says it is dark enough. No movement starts a short timer before the light turns off. |
-| Door and heating | Opening the conservatory door logs the event and turns central heating off if it is active. Closing the door restores home-mode heating and warns if the shed door or back gate is still open. |
+| Door and heating | Opening the conservatory door logs the event. After 2 minutes open, central heating drops to 7 C and the schedule stays paused until the door closes. Closing the door reapplies the heating schedule and warns if the shed door or back gate is still open. |
 | Motion sensor recovery | If the conservatory motion sensor goes unavailable, a 30-minute timer starts. When the timer finishes, `switch.conservatory_extension_2` is power-cycled. |
-| Cold temperature | If the conservatory mean temperature drops below 3 C, the package requests a heating boost and logs it. |
+| Cold temperature | If the conservatory mean temperature drops below 3 C, the package boosts the main Hive thermostat, which heats the whole house, and logs it. It does not boost while the door is open or the boiler safety lockout is on. |
 | Underfloor heating rates | A reusable script can lower the underfloor-heating target when import electricity costs money, or raise it to 20 C when rates are zero or negative and the room is cool. |
 | Clothes airer | The airer follows a schedule, optional cold-weather compensation, and optional zero/negative electricity-price rules. |
 | 3D printer | Print starts control the Prusa light and fan, progress is logged, paused prints alert Danny urgently, a bed-preheat event is announced, and helper scripts keep the printer light appropriate for brightness and print state. |
@@ -86,9 +86,9 @@ The main package is organized by behavior:
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
 | Motion lighting | 3 automations, 2 scenes | Turns the main light on when motion is detected and it is dark, then turns it off after a one-minute no-motion timer. |
-| Door and heating | 2 automations | Turns central heating off when the conservatory door opens, restores home mode when it closes, and warns about the shed door or back gate. |
+| Door and heating | 2 automations | Sets central heating to 7 C when the conservatory door has been open for 2 minutes, reapplies the schedule when it closes, and warns about the shed door or back gate. |
 | Motion sensor recovery | 3 automations | Starts a 30-minute recovery timer when the PIR goes unavailable, can cancel it when the sensor returns, and power-cycles the sensor plug when the timer finishes. |
-| Cold temperature | 1 automation | Requests heating boost when `sensor.conservatory_area_mean_temperature` drops below 3 C. |
+| Cold temperature | 1 automation | Boosts `climate.hive_climate` when `sensor.conservatory_area_mean_temperature` drops below 3 C. |
 | Underfloor heating | 1 script | Adjusts `climate.conservatory_under_floor_heating` from electricity import rate, holiday mode, room temperature, and target temperature. |
 | Mold indicator | 1 sensor | Calculates mold risk from conservatory temperature/humidity and outdoor temperature. |
 
@@ -162,12 +162,13 @@ The motion-on trigger listens to `binary_sensor.conservatory_area_motion`, `bina
 ```mermaid
 flowchart TD
     DoorOpen[Conservatory door opens] --> LogOpen[Log door opened]
-    DoorOpen --> HeatingActive{climate.hive_receiver_heat is not off?}
+    DoorOpen --> TwoMinutes[Still open after 2 minutes]
+    TwoMinutes --> HeatingActive{climate.hive_receiver_heat is not off?}
     HeatingActive -->|Yes| HeatingOff[Run script.set_central_heating_to_off]
     HeatingActive -->|No| NoHeatAction[No heating change]
 
     DoorClosed[Conservatory door closes] --> LogClosed[Log door closed]
-    DoorClosed --> Restore[Run script.set_central_heating_to_home_mode]
+    DoorClosed --> Restore[Run script.check_and_run_central_heating]
     DoorClosed --> ShedGate{Shed door and back gate open?}
     ShedGate -->|Yes| BothAlert[Notify Danny and Terina about both]
     ShedGate -->|No| ShedOnly{Shed door open?}
@@ -179,8 +180,8 @@ flowchart TD
 
 | Event | Result |
 |-------|--------|
-| `binary_sensor.conservatory_door` changes to `on` | Logs the open event and turns central heating off if `climate.hive_receiver_heat` is not already off. |
-| `binary_sensor.conservatory_door` changes from `on` to `off` | Logs the close event, restores central heating home mode, and checks outdoor access sensors. |
+| `binary_sensor.conservatory_door` changes to `on` | Logs the open event. After 2 minutes, sets central heating to 7 C if `climate.hive_receiver_heat` is not already off. |
+| `binary_sensor.conservatory_door` changes from `on` to `off` | Logs the close event, reapplies the central heating schedule, and checks outdoor access sensors. |
 | Shed door and back gate are still open | Sends a direct notification to Danny and Terina. |
 | Only the shed door is still open | Sends a direct notification to Danny and Terina. |
 | Only the back gate is still open | Sends a direct notification to Danny and Terina. |
@@ -225,7 +226,7 @@ flowchart TD
 
 | Situation | Result |
 |-----------|--------|
-| Conservatory mean temperature drops below 3 C | `Conservatory: Cold Temperature` requests `preset_mode: boost` and logs it. |
+| Conservatory mean temperature drops below 3 C | `Conservatory: Cold Temperature` boosts `climate.hive_climate` and logs it, unless the door is open or the boiler safety lockout is on. |
 | Underfloor target is above the default, import rate is above zero, and home mode is not `Holiday` | Sets `climate.conservatory_under_floor_heating` back to `input_number.conservatory_default_under_floor_temperature`. |
 | Import rate is zero or negative, room temperature is below 25 C, target is below 20 C, cheap-rate helper is on, and home mode is not `Holiday` | Sets underfloor-heating target to 20 C. |
 | Air temperature is above 24 C while the floor target is below 20 C | Logs that underfloor heating is skipped because the room air is already warm. |

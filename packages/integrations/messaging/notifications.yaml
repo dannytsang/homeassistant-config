@@ -806,6 +806,10 @@ script:
           status: needs_action
         response_variable: todo_list
       - variables:
+          # A list of people. Empty means everyone.
+          recipients: >-
+            {% set ids = (people|default({}, true)).entity_id|default([], true) %}
+            {{ ids.split(',')|map('trim')|list if ids is string else ids|list }}
           shared: >-
             {%- for item in todo_list['todo.shared_notifications']['items'] %}
               * {{ item.summary }}
@@ -816,7 +820,7 @@ script:
           - alias: Danny
             conditions:
               - condition: template
-                value_template: "{{ people.entity_id|default('', true) in 'person.danny' }}"
+                value_template: "{{ recipients|count == 0 or 'person.danny' in recipients }}"
               - or:
                   - condition: template
                     value_template: "{{ todo_list['todo.danny_s_notifications']['items']|default([], true)|count > 0 }}"
@@ -841,6 +845,8 @@ script:
                   people:
                     entity_id:
                       - person.danny
+                  # Items are cleared after this, so quiet hours must not drop the message
+                  suppress_if_quiet: false
               - if:
                   - condition: template
                     value_template: "{{ test|default(false, true) == false }}"
@@ -854,24 +860,20 @@ script:
                             entity_id:
                               - todo.danny_s_notifications
                           data:
-                            item: "{{ repeat.item.summary }}"
+                            item: "{{ repeat.item.uid }}"
+                            status: completed
+                  - alias: Mark shared announcements as complete
+                    repeat:
+                      for_each: "{{ todo_list['todo.shared_notifications']['items'] }}"
+                      sequence:
+                        - action: todo.update_item
+                          target:
+                            entity_id:
+                              - todo.shared_notifications
+                          data:
+                            item: "{{ repeat.item.uid }}"
                             status: completed
         default: []
-      - if:
-          - condition: template
-            value_template: "{{ test|default(false, true) == false }}"
-        then:
-          - alias: Mark stored announcements as complete
-            repeat:
-              for_each: "{{ todo_list['todo.shared_notifications']['items'] }}"
-              sequence:
-                - action: todo.update_item
-                  target:
-                    entity_id:
-                      - todo.shared_notifications
-                  data:
-                    item: "{{ repeat.item.summary }}"
-                    status: completed
   notification_persistent_indicator_manager:
     alias: "Notification Persistent Indicator Manager"
     description: "Manage notifications which stay on until a certain condition is met"
