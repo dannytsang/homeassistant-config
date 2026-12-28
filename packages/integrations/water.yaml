@@ -72,7 +72,14 @@ automation:
         to: "off"
         for:
           minutes: 1
-    conditions: []
+    # A reload also moves the sensor from unavailable to off, so only send the
+    # all-clear when a leak alert has gone out since the previous all-clear.
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set alerted = state_attr('automation.water_critical_leak_alert', 'last_triggered') %}
+          {% set cleared = state_attr('automation.water_leak_cleared', 'last_triggered') %}
+          {{ alerted is not none and (cleared is none or alerted > cleared) }}
     actions:
       - parallel:
           - action: script.send_to_home_log
