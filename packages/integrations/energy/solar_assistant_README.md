@@ -54,7 +54,7 @@ flowchart TB
 | `script.battery_first_priority_mode` | Sets battery stop-charge percentage, disables mode schedules, and selects `Battery first` if not already there. |
 | `script.grid_first_priority_mode` | Disables mode schedules, stops Eddi/Zappi where needed, optionally sets grid discharge level, and selects `Grid first`. |
 | `script.load_first_priority_mode` | Disables mode schedules and selects `Load first` if not already in load-first with schedules off. |
-| `script.solar_assistant_turn_off_mode_schedules` | Repeatedly turns off battery-first and grid-first schedule switches until each has been off for 30 seconds. |
+| `script.solar_assistant_turn_off_mode_schedules` | Repeatedly turns off battery-first and grid-first schedule switches until each has been off for 30 seconds. After 24 attempts (about 2 minutes) it gives up and notifies Danny, and the calling script leaves the inverter mode unchanged. |
 | `script.maintain_battery_soc` | Sets stop-charge percentage to current SoC and uses battery-first mode to hold that level. |
 | `script.solar_assistant_check_charging_mode` | Main decision engine for schedules, cheap-rate charging, below-export/target-rate charging, Predbat modes, and default load-first mode. |
 
