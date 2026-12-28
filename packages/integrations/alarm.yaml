@@ -80,7 +80,7 @@ automation:
                         The following entrances are still open:
                         {% for entity in state_attr('binary_sensor.alarmed_doors_and_windows','entity_id')
                         %}{% if states(entity) == 'on' %}{{ '\n* ' ~ state_attr(entity, 'friendly_name')
-                        }} {% endif %}{% endfor %}"
+                        }} {% endif %}{% endfor %}
 
                         Trying again later.
                       title: "⚠️ 🔔 Alarm"
@@ -340,6 +340,7 @@ automation:
             data:
               message: Has triggered!
               title: ":rotating_light: Alarm"
+              priority: high
               people:
                 entity_id:
                   - person.danny
@@ -366,7 +367,7 @@ automation:
                   - person.danny
                   - person.terina
                   - person.leo
-              priority: high
+              priority: critical
     mode: single
 
 script:
@@ -511,11 +512,12 @@ script:
               - action: script.send_to_home_log
                 data:
                   message: >-
+                    {%- set nearby = ([] if danny | first or danny[1] else ['Danny'])
+                    + ([] if terina | first or terina[1] else ['Terina'])
+                    + ([] if leo | first or leo[1] else ['Leo']) -%}
                     {{ message }} 🏃 🏡
-                    {{ iif(not(danny | first and danny[1], 'Danny')) }}
-                    {{ iif(not(terina | first and terina[1], 'Terina')) }}
-                    {{ iif(not(leo | first and leo[1], 'Leo')) }}
-                    is not home. 🔕 Alarm not turned on and a check will be performed later.
+                    {{ nearby | join(' and ') }}
+                    {{ 'is' if nearby | count == 1 else 'are' }} not home. 🔕 Alarm not turned on and a check will be performed later.
                   title: "🔔 Alarm"
                   log_level: "Normal"
           - alias: Someone is home and rest are far away

@@ -44,7 +44,7 @@ flowchart TB
 | Automation | Trigger | Result |
 |------------|---------|--------|
 | `EcoFlow: Solar Below House Consumption` | `sensor.ecoflow_solar_excess` below 0 for 5 minutes | Runs the charging-mode script and cancels the solar excess timer if active. |
-| `EcoFlow: Solar Above House Consumption` | Solar excess above `input_number.ecoflow_charge_solar_threshold` for 5 minutes, or `timer.check_solar_excess` finishes | Runs the charging-mode script and starts a 5-minute recheck timer while exporting. |
+| `EcoFlow: Solar Above House Consumption` | Solar excess, converted to watts, above `input_number.ecoflow_charge_solar_threshold` (watts) for 5 minutes, or `timer.check_solar_excess` finishes | Runs the charging-mode script and starts a 5-minute recheck timer while exporting. |
 | `EcoFlow: Battery Low And Plug Is Off` | Kitchen or office battery below its low threshold | Turns the relevant plug on; kitchen also sets 200 W charge rate and minimum backup reserve. |
 | `EcoFlow: Kitchen Plug Offline` | Kitchen battery below low threshold while plug is unavailable/unknown | Notifies Danny that the kitchen plug is offline. |
 | `EcoFlow: Office Plug Offline` | Office battery below low threshold while plug is unavailable/unknown | Notifies Danny that the office plug is offline. |
@@ -67,8 +67,8 @@ flowchart TB
 | `script.ecoflow_set_charge_rate_to_target` | Applies the stored target charge rate to a kitchen or office charge-rate entity. |
 | `script.ecoflow_excess_solar_detected` | Calculates available solar and assigns charge rates to kitchen first, then office, subject to battery state and feature flags. |
 | `script.ecoflow_check_charging_mode` | Main decision engine for holiday mode, export mode, zero/negative rates, excess solar, below-export rates, and costly rates. |
-| `script.ecoflow_office_turn_off_plug` | Turns the office plug off only when reserve, battery level, solar excess, and computer checks allow it. |
-| `script.ecoflow_kitchen_turn_off_plug` | Turns the kitchen plug off only when reserve, occupancy, and battery level checks allow it. |
+| `script.ecoflow_office_turn_off_plug` | Turns the office plug off only when reserve, battery level, solar excess, and computer checks allow it. Leaves it on if the battery level is not available. |
+| `script.ecoflow_kitchen_turn_off_plug` | Turns the kitchen plug off only when reserve, occupancy, and battery level checks allow it. Leaves it on if the battery level is not available. |
 
 ## Template Sensors
 
@@ -96,7 +96,7 @@ flowchart TB
 
 | Issue | Check |
 |-------|-------|
-| Solar excess charging does not start | `sensor.ecoflow_solar_excess`, `input_number.ecoflow_charge_solar_threshold`, `switch.ecoflow_backup_reserve_enabled`, and below-export booleans. |
+| Solar excess charging does not start | `sensor.ecoflow_solar_excess` (kW), `input_number.ecoflow_charge_solar_threshold` (watts, for example 200 rather than 0.2), `switch.ecoflow_backup_reserve_enabled`, and below-export booleans. |
 | Plug turns back on unexpectedly | Battery low thresholds and the low-battery plug recovery automations. |
 | Reserve or charge rate does not update | `retry.action` failures, EcoFlow cloud availability, and the target input numbers. |
 | Sunset plug shutdown is skipped | Office computer state, adult occupancy, battery levels, backup reserve level, and solar excess. |

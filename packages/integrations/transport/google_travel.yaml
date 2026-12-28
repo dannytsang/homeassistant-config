@@ -56,15 +56,14 @@ script:
               display_travel_time_with_traffic: "{{ state_attr('sensor.google_travel_time_by_car', 'duration_in_traffic') }}"
               display_travel_time: "{{ state_attr('sensor.google_travel_time_by_car', 'duration') }}"
           - variables:
-              journey: >-
-                {
-                  'origin_address': '{{ origin_address }}',
-                  'destination_address': '{{ destination_address }}',
-                  'display_distance': '{{ distance }}',
-                  'travel_time': {{ travel_time }},
-                  'travel_time_unit_of_measurement': '{{ travel_time_unit_of_measurement }}',
-                  'display_travel_time': '{{ display_travel_time_with_traffic }}'
-                }
+              # Map rather than a templated string, so addresses containing an apostrophe still work
+              journey:
+                origin_address: "{{ origin_address }}"
+                destination_address: "{{ destination_address }}"
+                display_distance: "{{ distance }}"
+                travel_time: "{{ travel_time }}"
+                travel_time_unit_of_measurement: "{{ travel_time_unit_of_measurement }}"
+                display_travel_time: "{{ display_travel_time_with_traffic }}"
           - action: script.send_to_home_log
             data:
               message: >-

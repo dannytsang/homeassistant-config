@@ -51,27 +51,19 @@ Logs that privacy mode is enabled and logs a message about turning off conservat
 
 ---
 
-### `Fridge: High temperature`
+### Fridge and freezer alerts
 
-| Property | Value |
-|---|---|
-| ID | `1762804331885` |
-| Trigger | `sensor.utility_fridge_interior_temperature` rises above **4.9°C** |
-| Mode | Single |
+The utility room fridge stores only drinks, so it has a higher limit and no dangerous-temperature alert.
 
-Sends a direct notification to Danny, Terina, and Leo with the current temperature reading and sensor name. `suppress_if_quiet: false` — alert fires regardless of quiet hours.
+| Automation | ID | Trigger |
+|---|---|---|
+| `Fridge: High temperature` | `1762804331887` | Kitchen fridge above **7.5°C**, or utility room fridge above **10°C** |
+| `Fridge: Dangerous temperature` | `1762804331885` | Kitchen fridge above **8°C** |
+| `Freezer: High temperature` | `1762804331886` | Either freezer above **-16.5°C** |
+| `Freezer: Dangerous temperature` | `1762804331888` | Either freezer above **-15°C** |
+| `Fridge/Freezer: Still Too Warm` | `1798387200001` | Every 4 hours while the kitchen fridge is above 8°C, the utility room fridge is above 10°C, or a freezer is above -15°C |
 
----
-
-### `Freezer: High temperature`
-
-| Property | Value |
-|---|---|
-| ID | `1762804331886` |
-| Trigger | `sensor.kitchen_freezer_interior_temperature` or `sensor.utility_freezer_interior_temperature` rises above **-5°C** |
-| Mode | Single |
-
-Sends a direct notification to Danny, Terina, and Leo identifying which freezer (kitchen or utility room) has exceeded the threshold. `suppress_if_quiet: false`.
+All send a direct notification to Danny, Terina, and Leo with the appliance and its temperature. The first four fire once when the limit is crossed, regardless of quiet hours (`suppress_if_quiet: false`). The reminder is suppressed during quiet hours.
 
 ---
 

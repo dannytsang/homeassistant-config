@@ -120,7 +120,7 @@ The table below describes ordinary mobile delivery. Critical alerts use the devi
 | Person | Mobile Delivery In YAML |
 |--------|-------------------------|
 | `person.danny` | `notify.mobile_app_top_dog` |
-| `person.terina` | `notify.mobile_app_top_dog` and `notify.mobile_app_terina_pixel_11_pro` for plain direct notifications; `notify.mobile_app_terina_pixel_11_pro` in attachment/action scripts |
+| `person.terina` | `notify.mobile_app_terina_pixel_11_pro` |
 | `person.leo` | `notify.mobile_app_ipad_air_4th_generation_6730` |
 | `person.ashlee` | `notify.send_message` with target `notify.ashlee_s_ipad` in mobile platform scripts. See the two-button delivery details below. |
 | No person match | Defaults usually send to Danny, Terina, and Leo mobile devices. |
@@ -276,9 +276,9 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 
 | Behavior | Details |
 |----------|---------|
-| Recipient branch | The YAML has a Danny branch that runs when `people.entity_id` matches `person.danny`. |
-| Message contents | Danny-specific items and shared items are combined into one direct notification titled `Delayed Announcements`. |
-| Completion | When `test` is false, Danny-specific items from Danny's list and all shared items are marked complete. |
+| Recipient branch | The YAML has a Danny branch that runs when `people.entity_id` includes `person.danny`, or when no people are given. |
+| Message contents | Danny-specific items and shared items are combined into one direct notification titled `Delayed Announcements`. It is sent during quiet hours too, because the items are cleared afterwards. |
+| Completion | When `test` is false, Danny's items and all shared items are marked complete by `uid` after they are sent. Shared items stay stored if nobody was sent them. |
 | Test mode | When `test` is true, matching items are sent but not completed. |
 
 ## Technical Reference
@@ -326,7 +326,7 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 | `notify.home_assistant` | `discord.yaml` | Discord text and local attachment messages. |
 | `telegram_bot.send_message` | `telegram.yaml` | Telegram bot text replies and direct notifications. |
 | `telegram_bot.send_photo` | `telegram.yaml` | Telegram local attachment/photo delivery. |
-| `notify.mobile_app_top_dog` | `home_assistant_mobile.yaml`, `notifications.yaml` | Danny mobile app and some Terina/default sends. |
+| `notify.mobile_app_top_dog` | `home_assistant_mobile.yaml`, `notifications.yaml` | Danny mobile app and default sends. |
 | `notify.mobile_app_terina_pixel_11_pro` | `home_assistant_mobile.yaml`, `notifications.yaml` | Terina mobile app. |
 | `notify.mobile_app_ipad_air_4th_generation_6730` | `home_assistant_mobile.yaml`, `notifications.yaml` | Leo mobile app. |
 | `notify.ashlee_s_ipad` | `home_assistant_mobile.yaml` | Ashlee mobile app via `notify.send_message`. |

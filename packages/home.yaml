@@ -55,18 +55,20 @@ automation:
     description: ""
     triggers:
       - trigger: numeric_state
-        entity_id:
-          - sensor.utility_fridge_interior_temperature
-          - sensor.fridge_interior_temperature
+        entity_id: sensor.fridge_interior_temperature
         above: 7.5
+      # Only drinks are stored in the utility room fridge
+      - trigger: numeric_state
+        entity_id: sensor.utility_fridge_interior_temperature
+        above: 10
     conditions: []
     actions:
       - action: script.send_direct_notification
         metadata: {}
         data:
           message: >-
-            {{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} temperature is above 7.5c
-            ({{ states(trigger.entity_id, with_unit=true) }}), close to the 8c limit.
+            {{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} temperature is above {{ trigger.above }}c
+            ({{ states(trigger.entity_id, with_unit=true) }}){% if trigger.entity_id == 'sensor.fridge_interior_temperature' %}, close to the 8c limit{% endif %}.
           title: >-
             ⚠️{% if trigger.entity_id == 'sensor.fridge_interior_temperature' %}
             🧑‍🍳 Kitchen
@@ -85,9 +87,7 @@ automation:
     description: ""
     triggers:
       - trigger: numeric_state
-        entity_id:
-          - sensor.utility_fridge_interior_temperature
-          - sensor.fridge_interior_temperature
+        entity_id: sensor.fridge_interior_temperature
         above: 8
     conditions: []
     actions:
@@ -95,14 +95,10 @@ automation:
         metadata: {}
         data:
           message: >-
-            {{ states(trigger.entity_id, 'friendly_name')}}
+            {{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }}
              temperature is above the safe temperature 8c ({{ states(trigger.entity_id, with_unit=true) }})
           title: >-
-            ☠️{% if trigger.entity_id == 'sensor.fridge_interior_temperature' %}
-            🧑‍🍳 Kitchen
-            {% elif trigger.entity_id == 'sensor.fridge_interior_temperature' %}
-            Utility Room
-            {% endif %}☠️
+            ☠️ 🧑‍🍳 Kitchen ☠️
           people:
             entity_id:
               - person.danny
@@ -124,7 +120,7 @@ automation:
       - action: script.send_direct_notification
         metadata: {}
         data:
-          message: "{{ states(trigger.entity_id, 'friendly_name')}} temperature is above -15c ({{ states(trigger.entity_id, with_unit=true) }})"
+          message: "{{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} temperature is above -16.5c ({{ states(trigger.entity_id, with_unit=true) }})"
           title: >-
             ⚠️{% if trigger.entity_id == 'sensor.kitchen_freezer_interior_temperature' %}
             🧑‍🍳 Kitchen
@@ -153,7 +149,7 @@ automation:
         metadata: {}
         data:
           message: >-
-            {{ states(trigger.entity_id, 'friendly_name')}} temperature is above safe temperature of 15c
+            {{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} temperature is above safe temperature of -15c
             ({{ states(trigger.entity_id, with_unit=true) }})
           title: >-
             ☠️{% if trigger.entity_id == 'sensor.kitchen_freezer_interior_temperature' %}
@@ -167,6 +163,50 @@ automation:
               - person.terina
               - person.leo
           suppress_if_quiet: false
+    mode: single
+  - id: "1798387200001"
+    alias: "Fridge/Freezer: Still Too Warm"
+    description: "Reminder while a fridge or freezer stays above its limit."
+    triggers:
+      - trigger: time_pattern
+        hours: "/4"
+    conditions:
+      - or:
+          - condition: numeric_state
+            entity_id: sensor.fridge_interior_temperature
+            above: 8
+          - condition: numeric_state
+            entity_id: sensor.utility_fridge_interior_temperature
+            above: 10
+          - condition: numeric_state
+            entity_id: sensor.kitchen_freezer_interior_temperature
+            above: -15
+          - condition: numeric_state
+            entity_id: sensor.utility_freezer_interior_temperature
+            above: -15
+    actions:
+      - action: script.send_direct_notification
+        metadata: {}
+        data:
+          message: >-
+            {% set limits = {
+              'sensor.fridge_interior_temperature': 8,
+              'sensor.utility_fridge_interior_temperature': 10,
+              'sensor.kitchen_freezer_interior_temperature': -15,
+              'sensor.utility_freezer_interior_temperature': -15
+            } %}
+            {% set warm = namespace(items=[]) %}
+            {% for entity, limit in limits.items() if states(entity)|float(-99) > limit %}
+            {% set warm.items = warm.items + [(state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity, with_unit=true) ~ ' (limit ' ~ limit ~ 'c)'] %}
+            {% endfor %}
+            Still too warm: {{ warm.items|join(', ') }}.
+          title: "☠️ Fridge/Freezer ☠️"
+          people:
+            entity_id:
+              - person.danny
+              - person.terina
+              - person.leo
+          suppress_if_quiet: true
     mode: single
   # region Common
   - id: "1627509008928"

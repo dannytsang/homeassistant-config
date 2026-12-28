@@ -15,7 +15,7 @@ The Nuki package manages the front-door smart lock and its hub recovery routines
 | Lock status | Qualifying lock state changes are logged when the door is closed and lock automations are enabled. Transitions from `unlocked` are intentionally excluded by the trigger. |
 | Lock-in-progress handling | While the lock is moving, `script.front_door_lock_status` is started. When the lock reaches `locked` or `unlocked`, that status script is stopped. |
 | Manual scripts | `script.lock_front_door` and `script.unlock_front_door` provide reusable lock actions with logging. |
-| Hub recovery | If `lock.front_door` remains in one state for 5 minutes, the package presses the Nuki hub reboot button and logs the event. |
+| Hub recovery | If `lock.front_door` is `unavailable` for 5 minutes, the package presses the Nuki hub reboot button and logs the event. |
 | Scheduled reset | At 22:30, the package power-cycles the network switch port used by the Nuki hub. |
 
 ## How The Lock Package Decides What To Do
@@ -31,7 +31,7 @@ flowchart TD
     Moving -->|No| Resting{State locked or unlocked?}
     Resting -->|Yes| LogStop[Log and stop script.front_door_lock_status]
 
-    LockStable[lock.front_door state unchanged for 5 minutes] --> Reboot[Press button.front_door_reboot_nuki]
+    LockOffline[lock.front_door unavailable for 5 minutes] --> Reboot[Press button.front_door_reboot_nuki]
     Night[22:30] --> PowerCycle[Press button.living_room_port_15_power_cycle]
 ```
 
@@ -55,7 +55,7 @@ flowchart TD
 | Automation | Trigger | Conditions | Result |
 |------------|---------|------------|--------|
 | `Porch: Front Door Lock Status Change` | `lock.front_door` changes, excluding transitions from `unlocked` | Door closed; lock automations enabled | Logs lock state. Starts `script.front_door_lock_status` for `locking` or `unlocking`; stops it once `locked` or `unlocked`. |
-| `Nuki: Unavailable` | `lock.front_door` remains in any state for 5 minutes | None | Presses `button.front_door_reboot_nuki` and logs that the hub is being restarted. |
+| `Nuki: Unavailable` | `lock.front_door` is `unavailable` for 5 minutes | None | Presses `button.front_door_reboot_nuki` and logs that the hub is being restarted. |
 | `Porch: Powercycle Nukihub` | 22:30 daily | None | Presses `button.living_room_port_15_power_cycle`. |
 
 ## Scripts
@@ -71,5 +71,5 @@ flowchart TD
 |---------|-------|
 | Lock script does nothing | Confirm `input_boolean.enable_front_door_lock_automations` is `on`; only `script.lock_front_door` is gated by this helper. |
 | Lock status changes are not logged | Confirm `binary_sensor.front_door` is `off`; the status automation does not run while the door contact reports open. |
-| Hub keeps rebooting | Review the trace for `Nuki: Unavailable`; the current YAML triggers after `lock.front_door` remains unchanged for 5 minutes, not only when it is literally `unavailable`. |
+| Hub keeps rebooting | Review the trace for `Nuki: Unavailable`; it runs only after `lock.front_door` has been `unavailable` for 5 minutes. |
 | Scheduled power-cycle did not run | Check the trace for `Porch: Powercycle Nukihub` and verify `button.living_room_port_15_power_cycle` exists. |

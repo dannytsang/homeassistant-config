@@ -41,7 +41,7 @@ flowchart TB
 | Automation | ID | Trigger | Result |
 |------------|----|---------|--------|
 | `HVAC: Heating Mode Changed To Automatic` | `1666470473973` | `climate.hive_climate` becomes `auto` | Sends Danny a direct warning if central-heating automations are enabled. |
-| `HVAC: Heating Turned On` | `1666470473974` | `schedule.central_heating` on, or every 5 minutes | Calls `script.check_and_run_central_heating` when schedule is active, thermostat mode/temperature need updating and the boiler safety lockout is off. |
+| `HVAC: Heating Turned On` | `1666470473974` | `schedule.central_heating` on, or every 5 minutes | Calls `script.check_and_run_central_heating` when schedule is active, thermostat mode/temperature need updating, the boiler safety lockout is off, the conservatory door is closed and heating is not being boosted. |
 | `HVAC: Heating Turned Off` | `1666470473975` | `schedule.central_heating` off | Sets `climate.hive_climate` to heat at 7 C, unless home mode is `Holiday`. |
 | `HVAC: Unavailable` | `1740955286496` | `climate.hive_climate` unavailable for 1 hour | Notifies Danny and Terina. |
 | `HVAC: Hot Water Mode Changed` | `1666470473972` | `select.hive_water_mode` turns `on` | Logs the mode; in `Holiday` mode, notifies Danny and turns hot water off. |
@@ -58,7 +58,7 @@ flowchart TB
 | `script.set_central_heating_to_away_mode` | Turns off the heating schedule and sets Hive to heat at 7 C. |
 | `script.set_central_heating_to_home_mode` | Runs the central-heating schedule check if Hive is not already heating. |
 | `script.set_central_heating_to_off` | Sets Hive to heat at 7 C and logs schedule turn-off. |
-| `script.check_and_run_central_heating` | Core schedule logic for applying the active schedule temperature. |
+| `script.check_and_run_central_heating` | Core schedule logic for applying the active schedule temperature. Skipped while the boiler safety lockout is on or the conservatory door is open. |
 | `script.hvac_turn_off_heater_schedule` | Logs that the heater schedule is being turned off. |
 | `script.check_and_run_hot_water` | Calls hot-water on or off script depending on `schedule.hot_water`. |
 | `script.set_hot_water_to_off` | Sets `select.hive_water_mode` to `off`, or notifies if Hive water mode is unavailable. |

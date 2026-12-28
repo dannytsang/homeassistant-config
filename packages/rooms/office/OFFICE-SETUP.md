@@ -215,7 +215,7 @@ flowchart TD
     Notifications -->|No| NoLog[Skip Steam logging]
     SteamGame --> TrackedGame{Game is ARC Raiders?}
     TrackedGame -->|Yes| PCHome{group.jd_computer home?}
-    PCHome -->|Yes| BlindsOpen{cover.office_blinds above 50?}
+    PCHome -->|Yes| BlindsOpen{cover.office_blinds tilt above 25, window closed, blind automations on?}
     BlindsOpen -->|Yes| CloseBlinds[Close blinds for glare reduction]
     BlindsOpen -->|No| NoClose[Leave blinds as-is]
     PCHome -->|No| NoClose
@@ -228,7 +228,7 @@ flowchart TD
 | Personal PC goes offline for 1 minute | `Office: Computer Turned Off` | Logs monitor-light shutdown if the work computer is also off. |
 | Personal PC goes offline for 5 minutes during daytime | `Office: Computer Turned Off After Sunrise` | Opens blinds if blind automation is enabled. |
 | Personal PC goes offline for 10 minutes | `Office: Computer Turned Off For A Period Of Time` | Runs backup-drive and EcoFlow shutdown scripts. |
-| Steam game changes to `ARC Raiders` | `Office: Playing Computer Games` | Closes blinds if the personal PC is home and blinds are more than 50 percent open. |
+| Steam game changes to `ARC Raiders` | `Office: Playing Computer Games` | Closes blinds if the personal PC is home, blinds are more than 25 percent open, the window is closed, and blind automation is enabled. |
 | Steam status changes | `Steam: Status Change` | Logs Steam status when Steam notifications are enabled. |
 | Steam game attribute changes | `Steam: Playing Game` | Logs the current game and image when Steam notifications are enabled. |
 

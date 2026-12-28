@@ -128,6 +128,14 @@ script:
           - alias: Make sure inverter mode schedules are turned off
             action: script.solar_assistant_turn_off_mode_schedules
             data: {}
+          - alias: Only continue if both schedules are confirmed off
+            condition: state
+            entity_id:
+              - switch.growatt_sph_battery_first_slot_1_enabled
+              - switch.growatt_sph_grid_first_slot_1_enabled
+            state: "off"
+            for:
+              seconds: 30
           - alias: Set inverter mode to battery first
             action: select.select_option
             target:
@@ -168,6 +176,14 @@ script:
           - alias: Make sure inverter mode schedules are turned off
             action: script.solar_assistant_turn_off_mode_schedules
             data: {}
+          - alias: Only continue if both schedules are confirmed off
+            condition: state
+            entity_id:
+              - switch.growatt_sph_battery_first_slot_1_enabled
+              - switch.growatt_sph_grid_first_slot_1_enabled
+            state: "off"
+            for:
+              seconds: 30
           - choose:
               - conditions:
                   - not:
@@ -315,6 +331,14 @@ script:
           - alias: Make sure inverter mode schedules are turned off
             action: script.solar_assistant_turn_off_mode_schedules
             data: {}
+          - alias: Only continue if both schedules are confirmed off
+            condition: state
+            entity_id:
+              - switch.growatt_sph_battery_first_slot_1_enabled
+              - switch.growatt_sph_grid_first_slot_1_enabled
+            state: "off"
+            for:
+              seconds: 30
           - alias: Set inverter mode to load first
             action: select.select_option
             target:
@@ -328,6 +352,11 @@ script:
     description: >-
       Disable battery first schedule which is automatically
       set when changing work mode to battery first.
+      Gives up and notifies after max_attempts, so callers must check the
+      schedules have been off for 30 seconds before changing work mode.
+    variables:
+      # Each attempt takes about 5 seconds, so 24 is roughly 2 minutes.
+      max_attempts: 24
     sequence:
       - parallel:
           - repeat:
@@ -339,11 +368,14 @@ script:
                 - delay:
                     seconds: 5
               until:
-                - condition: state
-                  entity_id: switch.growatt_sph_battery_first_slot_1_enabled
-                  state: "off"
-                  for:
-                    seconds: 30
+                - or:
+                    - condition: state
+                      entity_id: switch.growatt_sph_battery_first_slot_1_enabled
+                      state: "off"
+                      for:
+                        seconds: 30
+                    - condition: template
+                      value_template: "{{ repeat.index >= max_attempts }}"
           - repeat:
               sequence:
                 - action: switch.turn_off
@@ -353,11 +385,36 @@ script:
                 - delay:
                     seconds: 5
               until:
-                - condition: state
-                  entity_id: switch.growatt_sph_grid_first_slot_1_enabled
-                  state: "off"
-                  for:
-                    seconds: 30
+                - or:
+                    - condition: state
+                      entity_id: switch.growatt_sph_grid_first_slot_1_enabled
+                      state: "off"
+                      for:
+                        seconds: 30
+                    - condition: template
+                      value_template: "{{ repeat.index >= max_attempts }}"
+      - alias: Notify if a schedule could not be turned off
+        if:
+          - not:
+              - condition: state
+                entity_id:
+                  - switch.growatt_sph_battery_first_slot_1_enabled
+                  - switch.growatt_sph_grid_first_slot_1_enabled
+                state: "off"
+                for:
+                  seconds: 30
+        then:
+          - action: script.send_direct_notification
+            data:
+              message: >-
+                Inverter schedules did not stay off for 30 seconds after {{ max_attempts }} attempts.
+                Battery first: {{ states('switch.growatt_sph_battery_first_slot_1_enabled') }}.
+                Grid first: {{ states('switch.growatt_sph_grid_first_slot_1_enabled') }}.
+                Inverter mode has not been changed.
+              title: Solar Assistant
+              people:
+                entity_id:
+                  - person.danny
     mode: single
   maintain_battery_soc:
     alias: Solar Assistant Maintain Battery SOC
@@ -372,6 +429,14 @@ script:
       - alias: Make sure inverter mode schedules are turned off
         action: script.solar_assistant_turn_off_mode_schedules
         data: {}
+      - alias: Only continue if both schedules are confirmed off
+        condition: state
+        entity_id:
+          - switch.growatt_sph_battery_first_slot_1_enabled
+          - switch.growatt_sph_grid_first_slot_1_enabled
+        state: "off"
+        for:
+          seconds: 30
       - if:
           - or:
               - not:
@@ -847,20 +912,17 @@ script:
 
             sequence:
               - if:
-                  - or:
-                      - not:
-                          - condition: state
-                            entity_id: sensor.growatt_sph_inverter_mode
-                            state: "Load first"
-                      - not:
-                          - condition: state
-                            entity_id: sensor.growatt_sph_inverter_mode
-                            state: "Maintain"
+                  - not:
+                      - condition: state
+                        entity_id: sensor.growatt_sph_inverter_mode
+                        state:
+                          - "Load first"
+                          - "Maintain"
                 then:
                   - action: script.send_direct_notification
                     data:
                       message: >-
-                        In {{ states('predbat.status') }} but inverter is not in grid first({{ states('sensor.growatt_sph_inverter_mode') }})
+                        In {{ states('predbat.status') }} but inverter is not in Load first or Maintain ({{ states('sensor.growatt_sph_inverter_mode') }}).
                       title: "Predbat"
                       people:
                         entity_id:

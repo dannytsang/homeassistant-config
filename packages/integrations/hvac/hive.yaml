@@ -56,6 +56,12 @@ automation:
       - alias: Boiler safety lockout is off
         condition: template
         value_template: "{{ not is_state('input_boolean.boiler_safety_lockout', 'on') }}"
+      - alias: Conservatory door is not open
+        condition: template
+        value_template: "{{ not is_state('binary_sensor.conservatory_door', 'on') }}"
+      - alias: Heating is not being boosted
+        condition: template
+        value_template: "{{ not is_state_attr('climate.hive_climate', 'preset_mode', 'boost') }}"
     actions:
       - action: script.check_and_run_central_heating
         data: {}
@@ -136,7 +142,10 @@ automation:
       - trigger: state
         entity_id:
           - select.hive_water_mode
-        to: "on"
+        not_to:
+          - "off"
+          - "unavailable"
+          - "unknown"
     conditions: []
     actions:
       - action: script.send_to_home_log
@@ -475,16 +484,13 @@ script:
                   message: "Setting heating to :running: away mode."
                   title: "♨️ :droplet: Boiler"
                   log_level: "Normal"
+              # One action, because a separate set_hvac_mode restores the previous temperature
               - action: climate.set_temperature
                 target:
                   entity_id: climate.hive_climate
                 data:
-                  temperature: 7
-              - action: climate.set_hvac_mode
-                data:
                   hvac_mode: heat
-                target:
-                  entity_id: climate.hive_climate
+                  temperature: 7
     mode: single
   set_central_heating_to_home_mode:
     alias: Set Central Heating To Home Mode
@@ -522,16 +528,13 @@ script:
                   message: "Setting heating to off."
                   title: "♨️ :droplet: Boiler"
                   log_level: "Normal"
+              # One action, because a separate set_hvac_mode restores the previous temperature
               - action: climate.set_temperature
                 target:
                   entity_id: climate.hive_climate
                 data:
-                  temperature: 7
-              - action: climate.set_hvac_mode
-                data:
                   hvac_mode: heat
-                target:
-                  entity_id: climate.hive_climate
+                  temperature: 7
               - action: script.hvac_turn_off_heater_schedule
     mode: single
   check_and_run_central_heating:
@@ -549,6 +552,16 @@ script:
               - action: script.send_to_home_log
                 data:
                   message: "Boiler safety lockout is on. Skipping turning on central heating."
+                  title: "♨️ :droplet: Boiler"
+                  log_level: "Normal"
+          - alias: Conservatory door is open
+            conditions:
+              - condition: template
+                value_template: "{{ is_state('binary_sensor.conservatory_door', 'on') }}"
+            sequence:
+              - action: script.send_to_home_log
+                data:
+                  message: "Conservatory door is open. Skipping turning on central heating."
                   title: "♨️ :droplet: Boiler"
                   log_level: "Normal"
           - conditions:

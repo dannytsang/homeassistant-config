@@ -92,9 +92,10 @@ flowchart TD
 | Automation | Trigger | Result |
 |------------|---------|--------|
 | `Bathroom: Light On For Long Time And Fan Off` | Light on for 5 minutes, fan group off, bathroom automations enabled | Turns on `switch.bathroom_fan`. |
-| `Bathroom: High Humidity` | Humidity above 59.9% for 1 minute | If automations are on, window and door are both `on`, and fan group is off, turns on the fan group. If automations are off, sends Danny and Terina a direct notification. |
+| `Bathroom: High Humidity` | Humidity above 59.9% for 1 minute | If automations are on, window and door are both closed (`off`), and fan group is off, turns on the fan group. If automations are off, sends Danny and Terina a direct notification. |
 | `Bathroom: High Humidity` | Humidity above 69.9% for 1 minute | If automations are on and fan group is off, turns on the fan group. |
-| Second `Bathroom: High Humidity` automation | Humidity below 60% for 5 minutes, bathroom automations off, fan group on | Turns off `switch.bathroom_fan`. |
+| Second `Bathroom: High Humidity` automation | Humidity below 60% for 5 minutes, bathroom automations on, fan group on | Turns off `switch.bathroom_fan`. |
+| `Bathroom: Fan Timer Finished` | 3-minute fan timer finishes, or fan on for 1 hour | Turns off the fan. When the 3-minute timer finishes with automations on and humidity above 60%, leaves it on for the low-humidity automation to turn off. |
 | `Bathroom: Light Turned Off` | Light switch turns off and humidity is below 60% | Cancels the timer and can turn off fan-related switch entities. |
 
 Power-user note: there are two automations with alias `Bathroom: High Humidity`; their IDs are different and their behavior is different.

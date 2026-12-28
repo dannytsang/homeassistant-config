@@ -249,13 +249,14 @@ script:
               - time
     sequence:
       - variables:
-          current_import_rate: "{{ current_electricity_import_rate|default(states('sensor.octopus_energy_electricity_current_rate'), true) }}"
-          current_import_rate_unit_of_measurement: "{{ current_electricity_import_rate_unit|state_attr('sensor.octopus_energy_electricity_current_rate', 'unit_of_measurement') }}"
+          # None when the rate is unavailable, so it is never mistaken for free electricity
+          current_import_rate: "{{ current_electricity_import_rate|default(states('sensor.octopus_energy_electricity_current_rate'))|float(none) }}"
+          current_import_rate_unit_of_measurement: "{{ current_electricity_import_rate_unit|default(state_attr('sensor.octopus_energy_electricity_current_rate', 'unit_of_measurement'), true) }}"
       - choose:
           - alias: "Unit rate is below 0p/kw"
             conditions:
               - condition: template
-                value_template: "{{ current_import_rate < 0}}"
+                value_template: "{{ current_import_rate is number and current_import_rate < 0 }}"
               - condition: state
                 entity_id: input_boolean.eddi_heat_water_cost_below_nothing
                 state: "on"
@@ -273,7 +274,7 @@ script:
           - alias: "Unit rate is on 0p/kw"
             conditions:
               - condition: template
-                value_template: "{{ current_import_rate == 0}}"
+                value_template: "{{ current_import_rate is number and current_import_rate == 0 }}"
               - condition: state
                 entity_id: input_boolean.eddi_heat_water_cost_nothing
                 state: "on"
@@ -349,7 +350,7 @@ script:
           - alias: "Unit rate is above 0p/kWh"
             conditions:
               - condition: template
-                value_template: "{{ current_import_rate > 0}}"
+                value_template: "{{ current_import_rate is number and current_import_rate > 0 }}"
               - condition: state
                 entity_id: sensor.eddi_myenergi_eddi_status
                 state: "Boosting"

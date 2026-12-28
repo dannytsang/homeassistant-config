@@ -13,7 +13,7 @@ Community reference: <https://community.home-assistant.io/t/guide-to-setting-up-
 | Webhook | Receives public `POST` requests on webhook ID `git_pull`. |
 | Safety gate | Requires `input_boolean.enable_github_integration` to be on. |
 | Token check | Compares `trigger.json.key_token` with `input_text.github_pull_key`. |
-| Valid token | Logs success, starts the `core_git_pull` add-on, then reloads input helpers, statistics sensors, scripts, and automations after its run finishes. |
+| Valid token | Logs success, starts the `core_git_pull` add-on, then reloads input helpers, template entities, statistics sensors, scripts, and automations after its run finishes. |
 | Invalid token | Sends Danny a direct notification through `script.send_direct_notification`. |
 
 ## Package Contents
@@ -46,7 +46,7 @@ flowchart TD
 
 | Automation | ID | Trigger | Mode | Result |
 |------------|----|---------|------|--------|
-| `Home Assistant CI` | `1613937312554` | Webhook `git_pull`, `POST`, `local_only: false` | `single` | Validates the token, starts Git Pull, then reloads input helpers, statistics sensors, scripts, and automations once the pull finishes. |
+| `Home Assistant CI` | `1613937312554` | Webhook `git_pull`, `POST`, `local_only: false` | `single` | Validates the token, starts Git Pull, then reloads input helpers, template entities, statistics sensors, scripts, and automations once the pull finishes. |
 
 ## Entities And Services
 
@@ -57,6 +57,7 @@ flowchart TD
 | `hassio.addon_start` with `addon: core_git_pull` | Starts the Git Pull add-on. |
 | `binary_sensor.git_pull_running` | Supervisor-provided Git Pull app running state; gates reloads until the pull completes. |
 | `input_boolean.reload`, `input_button.reload`, `input_datetime.reload`, `input_number.reload`, `input_select.reload`, `input_text.reload` | Reload YAML input helpers before the scripts and automations that use them. |
+| `template.reload` | Reloads YAML template entities after the helpers they read. |
 | `statistics.reload` | Reloads YAML statistics sensors after a completed pull. |
 | `script.reload` | Reloads YAML scripts after a completed pull. |
 | `automation.reload` | Reloads YAML automations after scripts have reloaded. |
