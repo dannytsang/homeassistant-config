@@ -1590,6 +1590,20 @@ script:
                       people:
                         entity_id:
                           - person.danny
+              - alias: Ecoflow battery level not available
+                conditions:
+                  - condition: template
+                    value_template: "{{ not is_number(states('sensor.office_ecoflow_battery_level')) }}"
+                sequence:
+                  - action: script.send_direct_notification
+                    data:
+                      message: >-
+                        Battery level is not available ({{ states('sensor.office_ecoflow_battery_level') }}).
+                        Not turning plug off.
+                      title: Ecoflow
+                      people:
+                        entity_id:
+                          - person.danny
               - alias: Ecoflow battery level low
                 conditions:
                   - or:
@@ -1655,6 +1669,18 @@ script:
                       people:
                         entity_id:
                           - person.danny
+              - alias: Ecoflow battery level not available
+                conditions:
+                  - condition: template
+                    value_template: "{{ not is_number(states('sensor.kitchen_ecoflow_battery_level')) }}"
+                sequence:
+                  - action: script.send_to_home_log
+                    data:
+                      message: >-
+                        Battery level is not available ({{ states('sensor.kitchen_ecoflow_battery_level') }}).
+                        Not turning plug off.
+                      title: Ecoflow
+                      log_level: Debug
               - alias: Ecoflow battery level low
                 conditions:
                   - or:

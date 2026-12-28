@@ -67,8 +67,8 @@ flowchart TB
 | `script.ecoflow_set_charge_rate_to_target` | Applies the stored target charge rate to a kitchen or office charge-rate entity. |
 | `script.ecoflow_excess_solar_detected` | Calculates available solar and assigns charge rates to kitchen first, then office, subject to battery state and feature flags. |
 | `script.ecoflow_check_charging_mode` | Main decision engine for holiday mode, export mode, zero/negative rates, excess solar, below-export rates, and costly rates. |
-| `script.ecoflow_office_turn_off_plug` | Turns the office plug off only when reserve, battery level, solar excess, and computer checks allow it. |
-| `script.ecoflow_kitchen_turn_off_plug` | Turns the kitchen plug off only when reserve, occupancy, and battery level checks allow it. |
+| `script.ecoflow_office_turn_off_plug` | Turns the office plug off only when reserve, battery level, solar excess, and computer checks allow it. Leaves it on if the battery level is not available. |
+| `script.ecoflow_kitchen_turn_off_plug` | Turns the kitchen plug off only when reserve, occupancy, and battery level checks allow it. Leaves it on if the battery level is not available. |
 
 ## Template Sensors
 
