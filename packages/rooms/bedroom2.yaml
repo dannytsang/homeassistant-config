@@ -636,19 +636,16 @@ automation:
                     "⚠️ \U0001FA9F Leo's bedroom window is still open. Waiting until
                     it's closed before closing blinds. ⚠️"
                   log_level: Normal
-        default:
-          - action: cover.close_cover
-            target:
-              entity_id: cover.leos_bedroom_blinds
-      - wait_for_trigger:
-          - trigger: state
-            entity_id: binary_sensor.leos_bedroom_window_contact
-            to: "off"
-        timeout: 03:00:00
-      - action: script.send_to_home_log
-        data:
-          message: ":white_check_mark: \U0001FA9F Leo's window closed. Closing blinds."
-          log_level: Normal
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: binary_sensor.leos_bedroom_window_contact
+                    to: "off"
+                timeout: "03:00:00"
+                continue_on_timeout: false
+              - action: script.send_to_home_log
+                data:
+                  message: ":white_check_mark: \U0001FA9F Leo's window closed. Closing blinds."
+                  log_level: Normal
       - action: cover.close_cover
         target:
           entity_id: cover.leos_bedroom_blinds
