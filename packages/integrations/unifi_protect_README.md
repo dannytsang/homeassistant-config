@@ -10,6 +10,8 @@ Integration reference: <https://www.home-assistant.io/integrations/unifiprotect/
 |------|---------|----------|
 | `unifi_protect.yaml` | Doorbell and camera event processing | 4 automations |
 
+Doorbell smart detections (person, car, and face) are handled separately by `Porch: Smart Event Received` in [automations.yaml](../../automations.yaml).
+
 ## Quick Summary
 
 | Area | What Happens |

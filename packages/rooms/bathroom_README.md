@@ -12,7 +12,7 @@ For non-technical users, the important behavior is:
 |------|--------------|
 | Motion lighting | Motion can turn on `switch.bathroom_lights_2`; no motion starts a light-off timer unless the bathroom door is closed. |
 | Brightness check | If the lights are off but the room is above `input_number.bathroom_light_level_threshold`, motion is logged and the lights stay off. |
-| Fan control | The bathroom fan group turns on after the light has been on for 5 minutes, or when humidity is high enough. |
+| Fan control | The bathroom fan turns on after the light has been on for 5 minutes, or when humidity is high enough. |
 | Humidity safety | High humidity can turn the fan on or notify Danny and Terina depending on the automation master switch and sensor states. |
 | Toothbrush cue | Danny's toothbrush passing 300 seconds briefly turns the bathroom light off and back on. |
 
@@ -20,7 +20,7 @@ For non-technical users, the important behavior is:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `bathroom.yaml` | Bathroom lighting, fan, humidity, toothbrush, and mould-risk sensor | 9 automations, 1 script, 1 sensor |
+| `bathroom.yaml` | Bathroom lighting, fan, humidity, toothbrush, and mould-risk sensor | 11 automations, 1 script, 1 sensor |
 
 ## How The Bathroom Decides What To Do
 
@@ -42,8 +42,10 @@ flowchart TB
     MotionAuto --> Light
     NoMotion --> Timer
     TimerDone --> Light
-    TimerDone --> Fan[switch.bathroom_fan]
-    LongLight --> Fan
+    LongLight --> Fan[switch.bathroom_fan]
+    Fan --> FanTimer[timer.bathroom_extract_fan_timer]
+    FanTimer --> FanDone[Fan Timer Finished]
+    FanDone --> Fan
     HumidityAuto --> Fan
     HumidityAuto --> Notify[Direct notification]
     ToothbrushAuto --> Light
@@ -56,6 +58,7 @@ flowchart TB
 | `input_boolean.enable_bathroom_automations` | Master switch used by fan and humidity automations. Motion lighting does not check this helper. |
 | `input_number.bathroom_light_level_threshold` | Brightness threshold used to decide whether motion should turn the light on. |
 | `timer.bathroom_light_off` | Auto-off countdown started after no motion. |
+| `timer.bathroom_extract_fan_timer` | 3-minute countdown started whenever the fan turns on. |
 
 ## Everyday Behavior
 
@@ -84,19 +87,19 @@ flowchart TD
 | `binary_sensor.bathroom_area_motion` turns `off` | Bathroom door is closed (`off`) | Logs and does not start the timer. |
 | No motion between 00:00 and 06:00 | Door is not closed | Starts `timer.bathroom_light_off` for 3 minutes. |
 | No motion outside 00:00-06:00 | Door is not closed | Starts `timer.bathroom_light_off` for 6 minutes. |
-| `timer.bathroom_light_off` finishes | Fan group is on | Logs, turns off `switch.bathroom_fan`, then turns off the light. |
-| `timer.bathroom_light_off` finishes | Fan is not on | Logs and turns off the light. |
+| `timer.bathroom_light_off` finishes | None | Logs and turns off the light. It does not control the fan directly. |
 
 ### Fan And Humidity
 
 | Automation | Trigger | Result |
 |------------|---------|--------|
-| `Bathroom: Light On For Long Time And Fan Off` | Light on for 5 minutes, fan group off, bathroom automations enabled | Turns on `switch.bathroom_fan`. |
-| `Bathroom: High Humidity` | Humidity above 59.9% for 1 minute | If automations are on, window and door are both closed (`off`), and fan group is off, turns on the fan group. If automations are off, sends Danny and Terina a direct notification. |
-| `Bathroom: High Humidity` | Humidity above 69.9% for 1 minute | If automations are on and fan group is off, turns on the fan group. |
-| Second `Bathroom: High Humidity` automation | Humidity below 60% for 5 minutes, bathroom automations on, fan group on | Turns off `switch.bathroom_fan`. |
+| `Bathroom: Light On For Long Time And Fan Off` | Light on for 5 minutes, fan off, bathroom automations enabled | Turns on `switch.bathroom_fan`. |
+| `Bathroom: High Humidity` | Humidity above 59.9% for 1 minute | If automations are on, window and door are both closed (`off`), and the fan is off, turns on the fan. If automations are off, sends Danny and Terina a direct notification. |
+| `Bathroom: High Humidity` | Humidity above 69.9% for 1 minute | If automations are on and the fan is off, turns on the fan. |
+| Second `Bathroom: High Humidity` automation | Humidity below 60% for 5 minutes, bathroom automations on, fan on | Turns off `switch.bathroom_fan`. |
+| `Bathroom: Fan Switched On` | Fan turns on | Starts `timer.bathroom_extract_fan_timer` for 3 minutes. |
 | `Bathroom: Fan Timer Finished` | 3-minute fan timer finishes, or fan on for 1 hour | Turns off the fan. When the 3-minute timer finishes with automations on and humidity above 60%, leaves it on for the low-humidity automation to turn off. |
-| `Bathroom: Light Turned Off` | Light switch turns off and humidity is below 60% | Cancels the timer and can turn off fan-related switch entities. |
+| `Bathroom: Light Turned Off` | `switch.bathroom_lights_2` turns off | Cancels the light timer. If the fan is on and humidity is below 60%, also turns off the fan. |
 
 Power-user note: there are two automations with alias `Bathroom: High Humidity`; their IDs are different and their behavior is different.
 
@@ -120,10 +123,12 @@ The package also defines `script.bathroom_flash_light`, which repeats two quick 
 | `Bathroom: No Motion Detected` | `1754227694151` | `single` | Door-closed branch prevents timer start. |
 | `Bathroom: Light Turned Off` | `1754254675071` | `single` | Cancels timer, then checks fan and humidity. |
 | `Bathroom: Light Switch Toggled` | `1754254675073` | `single` | Waits 1 second before checking whether the light is on. |
-| `Bathroom: Light Timer Finished` | `1754254675072` | `single` | Turns off lights after optional fan-off action. |
+| `Bathroom: Light Timer Finished` | `1754254675072` | `single` | Turns off the lights only. |
 | `Bathroom: Light On For Long Time And Fan Off` | `1777131323273` | `single` | Requires bathroom automations enabled. |
 | `Bathroom: High Humidity` | `1680461746985` | `single` | Handles high and critical humidity triggers. |
 | `Bathroom: High Humidity` | `1680461746986` | `single` | Handles humidity dropping below 60%. |
+| `Bathroom: Fan Switched On` | `1796433892242` | `single` | Starts the 3-minute fan timer. |
+| `Bathroom: Fan Timer Finished` | `1796433892243` | `single` | Leaves the fan on while humidity is above 60%, up to a 1-hour maximum run time. |
 | `Bathroom: Danny's Toothbrush` | `1760479357022` | `single` | Visual cue after 300 seconds. |
 
 ## Entity Reference
@@ -137,8 +142,7 @@ The package also defines `script.bathroom_flash_light`, which repeats two quick 
 | `binary_sensor.bathroom_window_contact` | Window state used in humidity logic. |
 | `binary_sensor.bathroom_switch_input_0` | Wall switch input used to cancel timer after manual light-on. |
 | `switch.bathroom_lights_2` | Bathroom light switch. |
-| `switch.bathroom_fan` | Fan group used by timer, long-light, and humidity automation. |
-| `switch.bathroom_fan` | Fan switch turned off by the light-off, low-humidity branch. |
+| `switch.bathroom_fan` | Extractor fan used by the fan timer, long-light, light-off, and humidity automations. |
 | `sensor.bathroom_area_mean_light_level` | Brightness sensor for motion light-on decisions. |
 | `sensor.bathroom_motion_humidity` | Humidity sensor for fan decisions. |
 | `sensor.dannys_toothbrush_time` | Toothbrush timer sensor. |
@@ -150,4 +154,4 @@ The package also defines `script.bathroom_flash_light`, which repeats two quick 
 | Motion does not turn the light on | Check the two motion sensors, `switch.bathroom_lights_2`, and whether `sensor.bathroom_area_mean_light_level` is above the threshold. |
 | Light does not turn off after no motion | Check whether `binary_sensor.bathroom_door_contact` is `off`; door closed suppresses the timer. |
 | Fan did not start after a shower | Check `input_boolean.enable_bathroom_automations`, humidity value, door/window contact states, and whether `switch.bathroom_fan` was already on. |
-| Fan did not turn off | Check which fan entity is on: the YAML references both `switch.bathroom_fan` and `switch.bathroom_fan`. |
+| Fan did not turn off | Check `timer.bathroom_extract_fan_timer` and humidity. With bathroom automations on, the fan stays on above 60% humidity until it drops below 60% for 5 minutes or the fan has run for 1 hour. |

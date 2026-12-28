@@ -8,7 +8,7 @@ This documentation covers both YAML files in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `kitchen.yaml` | Main kitchen behavior | 27 automations, 16 scenes, 6 scripts, 13 history/mould sensors, 6 template sensor groups |
+| `kitchen.yaml` | Main kitchen behavior | 28 automations, 16 scenes, 6 scripts, 13 history/mould sensors, 6 template sensor groups |
 | `meater.yaml` | MEATER probe logging | 2 automations |
 
 ## Quick Summary

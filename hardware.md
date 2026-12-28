@@ -60,7 +60,7 @@ We are an Echo/Alexa household due to the compatibility it has with devices. Thi
 * [Echo show 10 2nd Gen](https://www.amazon.co.uk/All-New-Echo-Show-2nd-Gen/dp/B0793G9T6T?th=1)
 * [Echo show 5 1st Gen](https://www.amazon.co.uk/amazon-echo-show-5-compact-smart-display-with-alexa/dp/B07KD7TJD6?th=1)
 
-**Integration:** [Alexa Media Player](https://github.com/custom_components/alexa_media_player) (custom component) - See [`custom_components/alexa_media/`](custom_components/alexa_media/) and [`packages/integrations/alexa.yaml`](packages/integrations/alexa.yaml)
+**Integration:** [Alexa Media Player](https://github.com/custom_components/alexa_media_player) (custom component) - Installed through HACS. See [`packages/integrations/alexa.yaml`](packages/integrations/alexa.yaml)
 
 ## <a name="aqara"></a>Aqara
 Great value devices.
@@ -185,7 +185,7 @@ UK based solar designer/manufacturer.
 * [Eddi](https://www.myenergi.com/eddi-power-diverter/) Solar diverter or a fancy relay to turn on electrical devices on or off when there is excess solar.
 * [Zappi](https://www.myenergi.com/zappi-ev-charger/) EV charger
 
-**Integration:** [myenergi](https://github.com/CJNE/ha-myenergi) (custom component) - See [`custom_components/myenergi/`](custom_components/myenergi/), [`packages/integrations/energy/zappi.yaml`](packages/integrations/energy/zappi.yaml), and [`packages/integrations/hvac/eddi.yaml`](packages/integrations/hvac/eddi.yaml)
+**Integration:** [myenergi](https://github.com/CJNE/ha-myenergi) (custom component) - Installed through HACS. See [`packages/integrations/energy/zappi.yaml`](packages/integrations/energy/zappi.yaml), and [`packages/integrations/hvac/eddi.yaml`](packages/integrations/hvac/eddi.yaml)
 
 ## <a name="oralb"></a>OralB
 A toothbrush manufacturer that now supports bluetooth enabled electric toothbrushes.

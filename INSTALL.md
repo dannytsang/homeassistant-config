@@ -27,7 +27,7 @@
 
 ### Post-Installation
 
-- On the next `git push`, the [GitHub Actions CI workflow](README.md#workflows-️) will run a configuration check against a Home Assistant build. If the check passes, Home Assistant will pull down the changes and perform a local configuration check before restarting.
-- The `custom_components` directory is included in this repository to allow CI to pass without additional setup.
+- On the next `git push`, the [GitHub Actions CI workflow](.github/workflows/README.md) checks eligible configuration changes on `main` against a Home Assistant build. If the check passes, it calls a webhook and the [Git package](packages/integrations/git.yaml) starts the Git Pull add-on, then reloads helpers, templates, statistics sensors, scripts, and automations. Other changes need a manual reload or restart. A new environment needs its own webhook, token, and [GitHub secrets](.github/workflows/README.md#required-secrets).
+- Custom integrations are not stored in this repository. Install the ones you need through HACS. CI downloads its own copies from the list in [`.github/ci/external-integrations.json`](.github/ci/external-integrations.json).
 
 > ⚠️ **Note:** This configuration is tailored to a specific home environment. Many automations and integrations will need adjustment before they work in a different setup.

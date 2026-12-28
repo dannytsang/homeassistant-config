@@ -15,7 +15,6 @@ This repository contains my personal Home Assistant configuration for automating
 - [Addons](#addons-)
 - [Integrations](#integrations-)
 - [GitHub](#github-)
-- [Miscellaneous](#miscellaneous-)
 
 ---
 
@@ -27,19 +26,20 @@ Quick reference to all documentation in this repository, sorted by category.
 
 | Document | Description | Last Updated |
 |----------|-------------|--------------|
-| [README.md](README.md) | This file — project overview and navigation | 2026-11-15 |
-| [INSTALL.md](INSTALL.md) | Installation and setup instructions | 2026-06-14 |
-| [hardware.md](hardware.md) | Complete hardware inventory by manufacturer | 2026-06-14 |
+| [README.md](README.md) | This file — project overview and navigation | 2026-12-28 |
+| [AGENTS.md](AGENTS.md) | Guidance for AI coding agents; [claude.md](claude.md) imports it | 2026-12-28 |
+| [INSTALL.md](INSTALL.md) | Installation and setup instructions | 2026-12-28 |
+| [hardware.md](hardware.md) | Complete hardware inventory by manufacturer | 2026-12-28 |
 | [statistics.md](statistics.md) | Live entity counts and system statistics | 2026-06-14 |
-| [setup_statistics.md](setup_statistics.md) | YAML package inventory and automation analysis | 2026-11-15 |
+| [setup_statistics.md](setup_statistics.md) | YAML package inventory and automation analysis | 2026-12-28 |
 
 ### Package Documentation
 
 | Category | Document | Description | Last Updated |
 |----------|----------|-------------|--------------|
-| **Packages** | [packages/README.md](packages/README.md) | Package architecture, current counts, and organization | 2026-11-15 |
-| **Rooms** | [packages/rooms/README.md](packages/rooms/README.md) | Room-based configuration overview and counts | 2026-11-15 |
-| **Integrations** | [packages/integrations/README.md](packages/integrations/README.md) | Integration packages overview and counts | 2026-11-15 |
+| **Packages** | [packages/README.md](packages/README.md) | Package architecture, current counts, and organization | 2026-12-28 |
+| **Rooms** | [packages/rooms/README.md](packages/rooms/README.md) | Room-based configuration overview and counts | 2026-12-28 |
+| **Integrations** | [packages/integrations/README.md](packages/integrations/README.md) | Integration packages overview and counts | 2026-12-28 |
 
 ### Room Documentation
 
@@ -47,18 +47,18 @@ Quick reference to all documentation in this repository, sorted by category.
 |------|--------|-------------|--------------|
 | Attic | [README](packages/rooms/attic_README.md) | — | 2026-06-14 |
 | Back Garden | [README](packages/rooms/back_garden_README.md) | — | 2026-06-14 |
-| Bathroom | [README](packages/rooms/bathroom_README.md) | — | 2026-06-14 |
+| Bathroom | [README](packages/rooms/bathroom_README.md) | — | 2026-12-28 |
 | Bedroom | [README](packages/rooms/bedroom/README.md) | [SETUP](packages/rooms/bedroom/BEDROOM-SETUP.md) | 2026-06-14 |
 | Bedroom 2 | [README](packages/rooms/bedroom2_README.md) | — | 2026-06-14 |
 | Bedroom 3 | [README](packages/rooms/bedroom3_README.md) | — | 2026-06-14 |
 | Conservatory | [README](packages/rooms/conservatory/README.md) | — | 2026-06-14 |
 | Front Garden | [README](packages/rooms/front_garden_README.md) | — | 2026-11-15 |
-| Kitchen | [README](packages/rooms/kitchen/README.md) | [SETUP](packages/rooms/kitchen/KITCHEN-SETUP.md) | 2026-06-14 |
-| Living Room | [README](packages/rooms/living_room/README.md) | [SETUP](packages/rooms/living_room/LIVING-ROOM-SETUP.md) | 2026-06-14 |
+| Kitchen | [README](packages/rooms/kitchen/README.md) | [SETUP](packages/rooms/kitchen/KITCHEN-SETUP.md) | 2026-12-28 |
+| Living Room | [README](packages/rooms/living_room/README.md) | [SETUP](packages/rooms/living_room/LIVING-ROOM-SETUP.md) | 2026-12-28 |
 | Office | [README](packages/rooms/office/README.md) | [SETUP](packages/rooms/office/OFFICE-SETUP.md) | 2026-06-14 |
-| Porch | [README](packages/rooms/porch/README.md) | [SETUP](packages/rooms/porch/PORCH-SETUP.md) | 2026-06-14 |
+| Porch | [README](packages/rooms/porch/README.md) | [SETUP](packages/rooms/porch/PORCH-SETUP.md) | 2026-12-28 |
 | Stairs | [README](packages/rooms/stairs/README.md) | [SETUP](packages/rooms/stairs/STAIRS-SETUP.md) | 2026-06-14 |
-| Utility | [README](packages/rooms/utility_README.md) | — | 2026-06-14 |
+| Utility | [README](packages/rooms/utility_README.md) | — | 2026-12-28 |
 
 ### Integration Documentation
 
@@ -72,7 +72,7 @@ Quick reference to all documentation in this repository, sorted by category.
 | **Zappi** | [README](packages/integrations/energy/zappi_README.md) | EV charger integration | 2026-06-14 |
 | **Alarm** | [README](packages/integrations/alarm_README.md) | House alarm system | 2026-06-14 |
 | **HVAC** | [README](packages/integrations/hvac/README.md) | Heating and climate control | 2026-06-14 |
-| **Messaging** | [README](packages/integrations/messaging/README.md) | Notifications (Discord, Telegram, WhatsApp, mobile, and desktop) | 2026-10-24 |
+| **Messaging** | [README](packages/integrations/messaging/README.md) | Notifications (Discord, Telegram, WhatsApp, mobile, and desktop) | 2026-12-28 |
 | **Transport** | [README](packages/integrations/transport/README.md) | Tesla/TeslaMate integration | 2026-06-14 |
 | **Google Travel** | [README](packages/integrations/transport/google_travel_README.md) | Travel time estimates | 2026-06-14 |
 

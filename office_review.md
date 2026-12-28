@@ -1,5 +1,7 @@
 # Office Package Review & Improvement Recommendations
 
+> **Historical review from January 2026.** The findings, line numbers, and counts describe the configuration at that time and may since have been resolved. See the [current package documentation](packages/rooms/office/README.md).
+
 **Review Date:** 2026-01-12
 **Package Location:** `packages/rooms/office/`
 **Files Reviewed:** `office.yaml` (1629 lines), `steam.yaml` (44 lines)

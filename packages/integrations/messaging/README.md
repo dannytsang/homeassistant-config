@@ -329,8 +329,7 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 | `notify.mobile_app_top_dog` | `home_assistant_mobile.yaml`, `notifications.yaml` | Danny mobile app and some Terina/default sends. |
 | `notify.mobile_app_terina_pixel_11_pro` | `home_assistant_mobile.yaml`, `notifications.yaml` | Terina mobile app. |
 | `notify.mobile_app_ipad_air_4th_generation_6730` | `home_assistant_mobile.yaml`, `notifications.yaml` | Leo mobile app. |
-| `notify.ashlee_s_ipad` | `home_assistant_mobile.yaml` | Ashlee mobile app via `notify.send_message`. |
-| `notify.mobile_app_ipad_2` | `notifications.yaml` | Ashlee actionable notifications in wrapper scripts. |
+| `notify.ashlee_s_ipad` | `home_assistant_mobile.yaml`, `notifications.yaml` | Ashlee mobile app via `notify.send_message`, and the notify entity used to look up the device for actionable notifications. |
 
 ## Important Entities
 

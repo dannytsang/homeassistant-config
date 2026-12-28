@@ -2,7 +2,7 @@
 
 # Integrations
 
-Last reviewed against YAML: 2026-11-15
+Last reviewed against YAML: 2026-12-28
 
 Integration-specific configuration organized by functional domain. Each package is self-contained where practical, with UI integration setup and secrets handled separately.
 
@@ -11,9 +11,9 @@ Integration-specific configuration organized by functional domain. Each package 
 | Metric | Count |
 |--------|-------|
 | Integration YAML files | 45 |
-| Integration automations | 125 |
-| Integration scripts | 74 |
-| Integration sensors | 36 |
+| Integration automations | 126 |
+| Integration scripts | 76 |
+| Integration sensors | 39 |
 | Integration template blocks | 30 |
 | Integration groups | 4 |
 | Integration MQTT entries | 122 |
@@ -61,7 +61,7 @@ Each package's README is its implementation guide. The source YAML is linked bes
 | **[Alexa](alexa.yaml)** | 2 scripts | [README](alexa_README.md) |
 | **[Chromecast](chromecast.yaml)** | 1 automation, 1 script | [README](chromecast_README.md) |
 | **[LG](lg.yaml)** | 4 automations | [README](lg_README.md) |
-| **[OpenDisplay](opendisplay.yaml)** | 2 automations | [README](opendisplay_README.md) |
+| **[OpenDisplay](opendisplay.yaml)** | 2 automations, 1 script, 3 sensors | [README](opendisplay_README.md) |
 | **[Spotify](spotify.yaml)** | 1 automation | [README](spotify_README.md) |
 
 ## Household & Appliances
@@ -79,7 +79,7 @@ Each package's README is its implementation guide. The source YAML is linked bes
 |-------------|--------------------------|---------------|
 | **[Alarm](alarm.yaml)** | 8 automations, 5 scripts | [README](alarm_README.md) |
 | **[Nuki](nuki.yaml)** | 3 automations, 2 scripts | [README](nuki_README.md) |
-| **[Smoke Alarm](smoke_alarm.yaml)** | 6 automations, 1 script | [README](smoke_alarm_README.md) |
+| **[Smoke Alarm](smoke_alarm.yaml)** | 6 automations, 1 script, 1 input boolean | [README](smoke_alarm_README.md) |
 | **[UniFi Protect](unifi_protect.yaml)** | 4 automations | [README](unifi_protect_README.md) |
 | **[Water](water.yaml)** | 2 automations, 1 template block | [README](water_README.md) |
 

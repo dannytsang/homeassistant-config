@@ -2,6 +2,8 @@
 
 # Quick orientation
 
+[AGENTS.md](../AGENTS.md) holds the full change rules for this repository. Follow it where the two differ.
+
 This repo is a user's Home Assistant configuration: primarily YAML under `packages/` and device firmware under `esphome/`. Production custom integrations are HACS-managed; their CI sources are declared in `.github/ci/external-integrations.json` and are not stored under `custom_components/`.
 
 Focus on small, well-documented changes: add or update a single package, blueprint, or esphome file per PR.
@@ -28,7 +30,7 @@ Focus on small, well-documented changes: add or update a single package, bluepri
 - Manual test steps: how to trigger automations or call scripts (see below).
 
 ## How to test automations & scripts
-- Use Developer Tools → Services to call `script.<name>` or `homeassistant.turn_on` / `automation.trigger`.
+- Use Developer Tools → Actions to call `script.<name>` or `homeassistant.turn_on` / `automation.trigger`.
 - Use Developer Tools → Templates to validate Jinja templates.
 - For automation traces, open the automation details in HA and view traces (many automations here use `trace: stored_traces: 20`).
 
@@ -37,7 +39,7 @@ Focus on small, well-documented changes: add or update a single package, bluepri
 - Do not assume hardware present when editing; include compile-only validation in CI if possible.
 
 ## Blueprints & package conventions
-- Add new automations as individual files under `packages/` to keep changes localized. Follow patterns in `packages/integrations/calendar.yaml` (use `sequence:`, `response_variable`, `repeat.for_each`).
+- Add new automations to the matching room or integration package under `packages/`. Follow patterns in `packages/integrations/calendar.yaml` (use `sequence:`, `response_variable`, `repeat.for_each`).
 - Blueprints belong under `blueprints/` and should include example input definitions and metadata.
 
 ## Secrets & backups
@@ -50,5 +52,3 @@ Focus on small, well-documented changes: add or update a single package, bluepri
 
 ## Merge policy
 - Keep PRs small and focused. Include validation commands and a short manual test runbook. Ask the repo owner before any large-scale rename or restructure.
-
-If you'd like, I can add a sample GitHub Actions workflow fragment for CI, or expand any section with exact commands and example PR text.

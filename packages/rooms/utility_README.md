@@ -10,7 +10,7 @@ For non-technical users, the important behavior is:
 
 | Area | What Happens |
 |------|--------------|
-| Motion lighting | Motion turns on `light.utility_room_light`; no motion starts a 30-second off timer. |
+| Motion lighting | Motion turns on `switch.utility_room_light_group`; no motion starts a 30-second off timer. |
 | Fridge/freezer doors | Long-open fridge and freezer doors send phone notifications and Alexa announcements at 4, 30, 45, and 60 minutes. |
 | Fridge/freezer plugs | If a fridge or freezer smart plug stays off for 1 minute, Danny gets an actionable notification asking whether to turn it back on. |
 | Washing machine | Power usage creates a running/not-running sensor, logs cycle starts, and sends smart completion notifications. |
@@ -39,7 +39,7 @@ flowchart TB
     WasherPower[sensor.washing_machine_current_consumption] --> WasherRunning[binary_sensor.washing_machine_powered_on]
     WasherRunning --> WasherAutomations[Started and finished automations]
 
-    MotionOn --> Light[light.utility_room_light]
+    MotionOn --> Light[switch.utility_room_light_group]
     NoMotion --> Timer
     TimerFinished --> Light
     FreezerAlerts --> Notify[Notifications and Alexa]
@@ -61,15 +61,15 @@ flowchart TB
 
 | Automation | Trigger | Result |
 |------------|---------|--------|
-| `Utility Room: Motion Detected` | `binary_sensor.utility`, `binary_sensor.utility_room_motion_occupancy`, or `binary_sensor.utility_room_light_trigger` turns `on` | If motion lighting is enabled, logs, turns on `light.utility_room_light`, and cancels the timer. |
+| `Utility Room: Motion Detected` | `binary_sensor.utility`, `binary_sensor.utility_room_motion_occupancy`, or `binary_sensor.utility_room_light_trigger` turns `on` | If motion lighting is enabled, logs, turns on `switch.utility_room_light_group`, and cancels the timer. |
 | `Utility Room: No Motion Detected` | `binary_sensor.utility_room_light_trigger` turns `off` | If motion lighting is enabled, starts `timer.utility_room_light_off` for 30 seconds. |
-| `Utility Room: No Motion Detected For Short Time` | `timer.utility_room_light_off` finishes | If motion lighting is enabled, turns off `light.utility_room_light` using `retry.action` with 3 retries. |
+| `Utility Room: No Motion Detected For Short Time` | `timer.utility_room_light_off` finishes | If motion lighting is enabled, turns off `switch.utility_room_light_group` using `retry.action` with 3 retries. |
 
 ```mermaid
 sequenceDiagram
     participant Motion as Utility motion sensors
     participant Timer as timer.utility_room_light_off
-    participant Light as light.utility_room_light
+    participant Light as switch.utility_room_light_group
     participant Log as Home log
 
     Motion->>Light: Motion detected, turn light on
@@ -146,7 +146,7 @@ Power-user note: this YAML does not include fridge temperature or leak automatio
 | `binary_sensor.utility` | Utility-room motion trigger. |
 | `binary_sensor.utility_room_motion_occupancy` | Additional motion trigger. |
 | `binary_sensor.utility_room_light_trigger` | Light trigger used for motion-on and no-motion timer start. |
-| `light.utility_room_light` | Main utility-room light. |
+| `switch.utility_room_light_group` | Main utility-room light. |
 | `binary_sensor.utility_freezer_door_contact` | Freezer door contact. |
 | `binary_sensor.utility_fridge_door_contact` | Fridge door contact. |
 | `switch.freezer` | Freezer smart plug. |

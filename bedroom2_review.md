@@ -1,5 +1,7 @@
 # Leo's Bedroom (Bedroom 2) - Automation Review
 
+> **Historical review from January 2026.** The findings, line numbers, and counts describe the configuration at that time and may since have been resolved. See the [current package documentation](packages/rooms/bedroom2_README.md).
+
 **File:** `packages/rooms/bedroom2.yaml`
 **Automations:** 20
 **Scenes:** 2

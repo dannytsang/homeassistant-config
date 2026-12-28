@@ -2,7 +2,7 @@
 
 # Home
 
-*Last updated: 2026-04-06*
+*Last updated: 2026-12-28*
 
 Global home mode management, whole-house device control, privacy and naughty-step modes, and appliance temperature monitoring. This package is the central coordinator for high-level "state of the house" changes.
 
@@ -47,7 +47,7 @@ Logs the mode change then branches:
 | Trigger | `input_boolean.privacy_mode` turns `on` |
 | Mode | Single |
 
-Logs that privacy mode is enabled and logs a message about turning off conservatory camera recording and detection. Camera recording is disabled as part of this action.
+Logs that privacy mode is enabled and that conservatory camera recording and detection are being turned off. The automation only writes these log entries; it does not change any camera setting.
 
 ---
 
@@ -64,6 +64,30 @@ The utility room fridge stores only drinks, so it has a higher limit and no dang
 | `Fridge/Freezer: Still Too Warm` | `1798387200001` | Every 4 hours while the kitchen fridge is above 8°C, the utility room fridge is above 10°C, or a freezer is above -15°C |
 
 All send a direct notification to Danny, Terina, and Leo with the appliance and its temperature. The first four fire once when the limit is crossed, regardless of quiet hours (`suppress_if_quiet: false`). The reminder is suppressed during quiet hours.
+
+---
+
+### `Enter No Children Mode`
+
+| Property | Value |
+|---|---|
+| ID | `1627509008928` |
+| Trigger | `input_select.home_mode` changes to `No Children` |
+| Mode | Single |
+
+Logs that the house is entering No Children mode.
+
+---
+
+### `NFC Tag: Scanned Locked By User`
+
+| Property | Value |
+|---|---|
+| ID | `1634576629865` |
+| Trigger | `tag_scanned` event from one of two permitted Home Assistant users |
+| Mode | Single |
+
+Logs who scanned the tag, then runs `script.nfc_front_door` for the front door tag or `script.nfc_bedroom_right` for the bedroom right tag. Other tags do nothing.
 
 ---
 
@@ -182,7 +206,7 @@ Sequential shutdown of all major devices and lights. Each step runs in parallel 
 | Conservatory lights | `scene.conservatory_turn_off_light` |
 | Stairs lights | `scene.stairs_light_off`, `scene.stairs_light_2_off` |
 | Porch lights | `scene.porch_lights_off` |
-| Bathroom lights | `scene.bathroom_turn_off_light` |
+| Bathroom lights | Logged as the bathroom light, but the action turns off `switch.bedroom_main_light_group` |
 | Lounge Google TV | `media_player.lounge` off (if not already off/unavailable) |
 | Bedroom Chromecast | `media_player.bedroom_tv` off (if not already off/unavailable) |
 | Living room TV (Harmony) | `remote.living_room` off (if `binary_sensor.tv_powered_on` is `on`) |

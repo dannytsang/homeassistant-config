@@ -81,19 +81,18 @@ sequenceDiagram
         GitHub->>TS: Join home network using OAuth credentials
         TS-->>GitHub: Secure connectivity available
         GitHub->>HA: POST authenticated deployment webhook (up to 5 attempts)
-        HA->>HA: Pull approved repository revision
-        HA->>HA: Run local configuration check
-        alt Local check succeeds and runtime change needs loading
-            HA->>HA: Reload or restart according to receiver configuration
-        else Check fails or change is documentation only
-            HA-->>HA: Do not apply runtime configuration
+        alt Integration enabled and token matches
+            HA->>HA: Start Git Pull add-on and wait for it to finish
+            HA->>HA: Reload helpers, templates, statistics, scripts, and automations
+        else Token does not match
+            HA-->>HA: Notify Danny, no pull
         end
     else Validation fails
         GitHub-->>Author: No deployment webhook
     end
 ```
 
-The workflow proves that the webhook was requested; the final pull, local check, and reload/restart are responsibilities of the Home Assistant-side receiver. Confirm those steps in its local logs after a deployment.
+The workflow proves that the webhook was requested; the pull and reloads are the responsibility of the Home Assistant-side automation. Confirm those steps in its trace and the add-on log after a deployment.
 
 ---
 
@@ -108,7 +107,7 @@ The workflow proves that the webhook was requested; the final pull, local check,
 | `metrics.yml` | Push, weekly Sunday | Config statistics and health checks |
 | `labeler.yml` | Hourly on the upstream default branch at :17 UTC | Reconciles file-based labels on open PRs |
 | `ha-release-review.yml` | Daily or manual exact stable Core tag | Produces an advisory upgrade brief and creates or refreshes the exact-version review issue |
-| `stale.yml` | Daily | Marks stale issues/PRs for closure |
+| `stale.yml` | Daily | Marks issues labelled `testing` stale after 14 days without activity and closes them 2 days later; pull requests are not affected |
 
 ### Home Assistant Core Release Reviews
 
@@ -199,7 +198,7 @@ Use this checklist when recreating the automation in a replacement repository, G
 1. **Create the GitHub repository and default branch.** Keep the workflows, `.github/ci/` registry, `.github/scripts/`, `secrets.yaml.sample`, and ESPHome sample secrets in version control. Manage production custom integrations through HACS. Protect `main` and require the stable Home Assistant check by its exact current name: `Home Assistant Core Stable Configuration Check`.
 2. **Configure repository environments and secrets.** Create the `production` environment used by `push.yml`. Add the Tailscale OAuth client ID and secret, the deployment webhook URL, and its authentication token as GitHub Actions secrets. Use the secret names referenced in the [Required Secrets](#required-secrets) table; do not place values in YAML, Markdown, workflow logs, or commits.
 3. **Authorize the GitHub runner in Tailscale.** Create an OAuth client allowed to create the workflow's configured tag (`tag:homeassistant-ci`), then grant that tag network access to the Home Assistant deployment receiver. Test from a manual workflow run before relying on automatic delivery.
-4. **Create or restore the Home Assistant deployment receiver.** It must accept the authenticated POST sent by `push.yml`, pull the intended repository/revision, run a local Home Assistant configuration check, and only reload or restart when that check passes and the change needs applying. The receiver implementation is environment-specific and is not stored in this repository.
+4. **Create or restore the Home Assistant deployment receiver.** The receiver is the [`Home Assistant CI` automation](../../packages/integrations/git.yaml), which needs the Git Pull add-on with its **Running** sensor enabled, `input_boolean.enable_github_integration`, and `input_text.github_pull_key` set to the same value as `PULL_KEY`. Configure any local configuration check or automatic restart in the add-on options, which are not stored in this repository.
 5. **Verify the validation image can load the repository.** Keep `secrets.yaml.sample` current enough for validation and `.github/ci/external-integrations.json` aligned with the production custom integrations used by YAML. Every listed upstream release must contain a manifest for its declared domain. `.github/scripts/prepare-config-for-ci.sh` modifies only the disposable CI checkout.
 6. **Test all three paths.** Open a Markdown-only PR, a configuration PR, and a mixed PR. Then use **Actions → Push - Validation → Run workflow** with deployment unchecked to test validation, followed by a deliberate deployment test in the protected environment.
 7. **Record environment-specific recovery details privately.** Store deployment URLs, receiver configuration, and Tailscale policy details in the appropriate secrets manager or private runbook—not in this public configuration repository.
@@ -216,9 +215,9 @@ flowchart TD
     Secrets -->|Yes| Network{Tailscale tag can reach receiver?}
     ConfigureSecrets --> Network
     Network -->|No| Authorize[Fix OAuth tag and tailnet policy]
-    Network -->|Yes| Receiver{Receiver pulls, checks, and safely applies?}
+    Network -->|Yes| Receiver{Receiver pulls and reloads?}
     Authorize --> Receiver
-    Receiver -->|No| RestoreReceiver[Restore receiver and verify local check gate]
+    Receiver -->|No| RestoreReceiver[Restore receiver and add-on options]
     Receiver -->|Yes| Test[Run manual validation, then controlled deployment]
     RestoreReceiver --> Test
     Test --> Healthy[CI/CD restored]
@@ -275,7 +274,7 @@ triggers:
     at: "00:00:00"  # Dummy trigger for CI validation
 ```
 
-**Affected files:** bedroom.yaml, bedroom2.yaml, bedroom3.yaml, office.yaml
+**Affected files:** none at present. No package currently uses a device trigger; the replacement stays in place for any added later.
 
 ---
 
@@ -336,7 +335,7 @@ After successful validation on push to `main`:
    - Auth: `PULL_KEY` (secret)
    - Retries: 5 attempts with 3s delay between
 
-3. **Home Assistant** - Presumably pulls git repo and reloads configuration
+3. **Home Assistant** - The [`Home Assistant CI` automation](../../packages/integrations/git_README.md) checks the token, starts the Git Pull add-on, waits for it to finish, then reloads input helpers, templates, statistics sensors, scripts, and automations. It does not restart Home Assistant or run its own configuration check; those depend on the add-on options, which are not stored here.
 
 ---
 
@@ -370,6 +369,7 @@ Both scripts (`.github/scripts/*.sh`) are called by multiple workflow jobs. Chan
 | `TS_OAUTH_SECRET` | Tailscale OAuth secret | push.yml (deployment) |
 | `DEPLOYMENT_URL` | Home Assistant webhook URL | push.yml (deployment) |
 | `PULL_KEY` | Webhook authentication token | push.yml (deployment) |
+| `GEMINI_API_KEY` | Gemini API key | ha-release-review.yml |
 
 ---
 

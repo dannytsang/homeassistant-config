@@ -2,7 +2,7 @@
 
 # Tracker
 
-*Last updated: 2026-11-15*
+*Last updated: 2026-12-28*
 
 Presence detection, arrival and departure automation, adaptive music following, and device-tracking groups for every household member. This package coordinates everything that happens when people come and go — alarm management, lighting, holiday mode transitions, and per-person personalisation.
 
@@ -35,7 +35,7 @@ Presence detection, arrival and departure automation, adaptive music following, 
 | `group.anyone` | Anyone Home | `person.danny`, `person.terina`, `person.leo`, `person.ashlee` |
 | `group.children_people` | Children | `person.leo`, `person.ashlee` |
 | `group.tracked_people` | Tracked People | `person.danny`, `person.terina` |
-| `group.dannys_work_computer` | Danny's Work Computers | `device_tracker.laptop_5h1t10r6`, `device_tracker.laptop_5h1t10r6_2` |
+| `group.dannys_work_computer` | Danny's Work Computers | `device_tracker.rby_pw02hwy3`, `device_tracker.rby_pw02hwy3_2` |
 | `group.terinas_work_computer` | Terina's Work Computers | `device_tracker.lap_ctc1404` |
 | `group.family_computer` | Family Computer | `device_tracker.doug` |
 | `group.jd_computer` | JD Computer | `device_tracker.jd` |
@@ -445,7 +445,7 @@ flowchart TD
 | `input_number.arriving_home_threshold` | Very close distance for alarm pre-disarm |
 | `sensor.dannys_phone_ble_area` | BLE room detection for music following |
 | `media_player.spotify_danny` | Spotify player for music following |
-| `device_tracker.iphoneh` | Proxy for Leo's arrival (No Children mode exit) |
+| `device_tracker.iphone` | Proxy for Leo's arrival (No Children mode exit) |
 | `sensor.google_travel_time_by_car` | ETA sensor refreshed when heading home |
 | `input_text.origin_address` / `input_text.destination_address` | Travel time sensor inputs |
 | `calendar.tsang_children` / `calendar.family` | Checked when no one is home |

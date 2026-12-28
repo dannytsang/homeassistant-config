@@ -1,2 +1,2 @@
 # /www folder
-Publically accessible folder so do not store things here!
+Publicly accessible folder so do not store things here!

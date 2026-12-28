@@ -87,7 +87,7 @@ flowchart TD
 
 | Entity | Source | Purpose |
 |--------|--------|---------|
-| `sensor.myenergi_eddi_energy_consumed_per_heating_cycle` | Utility meter from `sensor.myenergi_eddi_energy_used_today` | Resets every 4 hours and is used to decide if Eddi has heated enough water. |
+| `sensor.myenergi_eddi_energy_consumed_per_heating_cycle` | Utility meter from `sensor.eddi_myenergi_eddi_energy_used_today` | Resets every 4 hours and is used to decide if Eddi has heated enough water. |
 
 Power-user note: comments and log text mention 4-hour and 6-hour windows in different places, but the YAML utility meter cron is `0 */4 * * *`, so the actual reset cadence is every 4 hours.
 

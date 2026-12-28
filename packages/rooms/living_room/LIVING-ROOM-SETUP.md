@@ -26,7 +26,7 @@ flowchart TD
     LightSensors[Indoor illuminance] --> Thresholds[Set living room thresholds]
     Blinds[Blind covers] --> WindowSafety[Verify window-open blocking]
     Outdoor[Front garden illuminance] --> Glare[Verify glare automation]
-    Media[TV and PlayStation power sensors] --> Receiver[Test receiver input scripts]
+    Media[TV and PlayStation power sensors] --> MediaState[Verify TV and PlayStation state sensors]
     Computers[Computer groups] --> BlindRecovery[Test blinds reopen after computer off]
 ```
 
@@ -37,7 +37,7 @@ flowchart TD
 | Trigger each living room motion entity | Confirms all motion paths can start lighting. |
 | Watch `timer.living_room_lamps_dim` and `timer.living_room_lamps_off` | Confirms the 2 minute plus 5 minute no-motion sequence. |
 | Open a living room window before a blind test | Confirms blind automations are blocked when windows are open. |
-| Toggle TV and PlayStation power | Confirms media state sensors and input scripts still match the hardware. |
+| Toggle TV and PlayStation power | Confirms media state sensors still match the hardware. |
 | Toggle the ceiling switch input | Confirms manual ceiling control. |
 | Check computer groups | Blind glare behavior depends on accurate family/work computer presence. |
 

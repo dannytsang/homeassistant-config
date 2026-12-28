@@ -1,6 +1,6 @@
-# Home Assistant Configuration — Codex Guide
+# Home Assistant Configuration — Agent Guide
 
-This is the active guidance for Codex when working in this repository. Maintain `claude.md` and `.claude/` independently; do not update them unless the user explicitly asks.
+This is the active guidance for AI coding agents, including Codex and Claude Code, when working in this repository. [claude.md](claude.md) only imports this file, so keep shared guidance here.
 
 ## Repository map
 
@@ -9,7 +9,7 @@ This is the active guidance for Codex when working in this repository. Maintain 
 - `packages/integrations/` holds integration-specific behaviour. Root package files hold genuinely global configuration.
 - `packages/shared_helpers.yaml` holds shared scripts and templates.
 - `automations.yaml`, `scripts.yaml`, and `scenes.yaml` contain UI-managed configuration; do not manually restructure them without an explicit request.
-- `esphome/` contains device definitions; `custom_components/` contains checked-in Home Assistant integrations.
+- `esphome/` contains device definitions. Custom integrations are managed through HACS and `custom_components/` is not tracked; CI downloads the ones listed in `.github/ci/external-integrations.json`.
 
 Start with [packages/README.md](packages/README.md), then the relevant [rooms overview](packages/rooms/README.md) or [integrations overview](packages/integrations/README.md). Package YAML is the source of truth; the matching README explains local intent. Treat overview counts and review dates as navigation aids; verify inventories from YAML when counts affect the task.
 

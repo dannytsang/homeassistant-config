@@ -36,7 +36,8 @@ flowchart TD
     Running -->|Yes| Complete{Git Pull running sensor turns off?}
     Complete -->|No: 5 minute timeout| Stop
     Complete -->|Yes| Inputs[Reload input helpers]
-    Inputs --> Statistics[Reload statistics sensors]
+    Inputs --> Templates[Reload template entities]
+    Templates --> Statistics[Reload statistics sensors]
     Statistics --> Scripts[Reload scripts]
     Scripts --> Automations[Reload automations]
     Token -->|No| Alert[Send direct notification to Danny]

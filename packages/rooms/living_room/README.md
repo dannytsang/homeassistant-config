@@ -8,7 +8,7 @@ This documentation covers the YAML file in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `living_room.yaml` | Main living room behavior | 22 automations, 13 scenes, 6 scripts, 11 sensors, 1 template group |
+| `living_room.yaml` | Main living room behavior | 22 automations, 13 scenes, 4 scripts, 11 sensors, 1 template group |
 
 ## Quick Summary
 
@@ -19,7 +19,7 @@ For non-technical users, the important behavior is:
 | Motion lighting | Movement turns on lamps or full lighting when the room is dark enough. No movement starts a 2 minute dim timer, then a 5 minute off timer. |
 | Morning routine | Living room or stairs motion can start the morning script when the alarm is armed home and the morning routine is enabled. |
 | Blinds | Blinds open in the morning, close in stages in the evening, and adjust for sun/glare when computers are active. |
-| TV and media | TV power changes are logged, the TV backlight is turned off after TV shutdown, and PlayStation activity can select the game input. |
+| TV and media | The TV turning on is logged. |
 | Harmony Hub | The Harmony Hub plug is restarted weekly when the TV is off. |
 | Computers | Terina's work laptop changes are logged and computer-off events can open blinds during the day. |
 | Manual control | The ceiling light input toggles the ceiling light group. |
@@ -44,8 +44,8 @@ flowchart TB
     LightingOff --> Lamps
     LightingOff --> Ceiling
     Blinds --> Covers[Living room blinds]
-    Media --> Backlight[TV backlight]
-    Media --> Receiver[AV receiver input scripts]
+    Media --> MediaLog[Home log]
+    Media --> Harmony[Weekly Harmony Hub restart]
     Manual --> Ceiling
 ```
 
@@ -58,8 +58,8 @@ flowchart LR
     LivingYaml --> BlindBlock[Blind schedules and glare logic]
     LivingYaml --> MediaBlock[TV, PlayStation, Harmony]
     LivingYaml --> ComputerBlock[Computer presence]
-    LivingYaml --> Scenes[12 scenes]
-    LivingYaml --> Scripts[6 scripts]
+    LivingYaml --> Scenes[13 scenes]
+    LivingYaml --> Scripts[4 scripts]
     LivingYaml --> Sensors[11 sensors and 1 template group]
 ```
 
@@ -68,9 +68,9 @@ flowchart LR
 | Motion lighting | 5 automations | Turns lights on, dims after 2 minutes no motion, turns off after another 5 minutes, and handles a lights-on/no-motion edge case. |
 | Morning/server | 2 automations | Starts the morning routine and logs a server fan that has been running longer than 1 hour. |
 | Blinds | 9 automations | Morning/evening positions, direct-sun adjustments, outdoor-brightness glare control, and computer-off opening. |
-| Media/manual | 4 automations, 2 scripts | Restarts Harmony, reacts to TV power, turns off TV backlight, selects receiver inputs, and toggles ceiling lights. |
+| Media/manual | 3 automations | Restarts Harmony, logs the TV turning on, and toggles ceiling lights. |
 | Computer presence | 3 automations | Logs Terina's work laptop on/off and reacts when computers turn off. |
-| Scenes/sensors | 12 scenes, 11 sensors, 1 template group | Lighting scenes plus usage/runtime sensors and helper templates. |
+| Scenes/sensors | 13 scenes, 11 sensors, 1 template group | Lighting scenes plus usage/runtime sensors and helper templates. |
 
 ## User Controls
 
@@ -140,10 +140,8 @@ The package controls three living room blinds and avoids moving them if the livi
 
 | Automation/Script | Behavior |
 |-------------------|----------|
-| `Living Room: TV Turned On` | Logs TV activity and can select the game input when PlayStation state requires it. |
+| `Living Room: TV Turned On` | Logs that the TV turned on. When the PlayStation is on, it also calls `script.living_room_select_game_input`, which was removed with the AV receiver scripts and is no longer defined. |
 | `Living Room: Restart Harmony Hub` | Restarts `switch.harmony_hub_plug` weekly when safe. |
-| `script.living_room_select_game_input` | Selects the AV receiver game input. |
-| `script.living_room_select_vcr_dvr_input` | Selects the alternate AV receiver input. |
 | `Living Room: Terina's Work Laptop Turned On/Off` | Logs laptop presence and runs related checks. |
 | `Living Room: Computer Turned Off` | Coordinates blinds after computer activity ends. |
 
@@ -151,8 +149,8 @@ The package controls three living room blinds and avoids moving them if the livi
 
 | Type | Count | Important Examples |
 |------|-------|--------------------|
-| Scenes | 12 | Full lights, lamps only, ceiling only, dim variants, off variants, yellow signal, green scene. |
-| Scripts | 6 | AV receiver input scripts, green/red lounge flashes, `nfc_bedroom_right`, and `living_room_close_blinds_down`. |
+| Scenes | 13 | Full lights, lamps only, ceiling only, dim variants, off variants, yellow signal, green and red scenes. |
+| Scripts | 4 | Green/red lounge flashes, `nfc_bedroom_right`, and `living_room_close_blinds_down`. |
 
 ## Troubleshooting
 
@@ -161,4 +159,4 @@ The package controls three living room blinds and avoids moving them if the livi
 | Motion does not turn lights on | Confirm `input_boolean.enable_living_room_motion_triggers` is on and one illuminance sensor is below its threshold or `sensor.living_room_motion_illuminance` is unavailable. |
 | Lights turn off while someone is present | Check `binary_sensor.living_room_area_motion`; this is the no-motion timer trigger. |
 | Blinds do not move | Confirm `input_boolean.enable_living_room_blind_automations` is on and `binary_sensor.living_room_windows` is not blocking movement. |
-| Game input does not switch | Check PlayStation power detection and the Harmony/receiver script entities. |
+| `Living Room: TV Turned On` reports an error while the PlayStation is on | The automation still calls `script.living_room_select_game_input`, which was removed with the AV receiver scripts and is no longer defined. |

@@ -2,7 +2,7 @@
 
 # /packages Folder
 
-Last reviewed against YAML: 2026-11-15
+Last reviewed against YAML: 2026-12-28
 
 This directory contains Home Assistant configuration organized as [packages](https://www.home-assistant.io/docs/configuration/packages/#create-a-packages-folder). Packages group related automations, scripts, scenes, sensors, helpers, commands, and integration configuration by room or functional area.
 
@@ -12,12 +12,12 @@ This directory contains Home Assistant configuration organized as [packages](htt
 |--------|-------|
 | Package YAML files | 71 |
 | Package README files | 66 |
-| Package automations | 373 |
-| Package scripts | 131 |
+| Package automations | 378 |
+| Package scripts | 132 |
 | Package scenes | 65 |
-| Package sensors | 83 |
+| Package sensors | 86 |
 | Package template blocks | 45 |
-| Package groups | 16 |
+| Package groups | 15 |
 | Package MQTT entries | 122 |
 | REST commands | 3 |
 | Shell commands | 2 |
@@ -30,7 +30,7 @@ Packages keep related configuration together by room or integration rather than 
 
 ### Automation Naming Convention
 
-Automations stored in packages use a caret (`^`) prefix to denote they cannot be edited from the UI. For example: `^Kitchen: Motion Detected`.
+Package automations use an `Area: Event` alias, for example `Kitchen: Motion Detected - Lights`. Automations defined in packages cannot be edited from the Home Assistant UI.
 
 ## Documentation Index
 
@@ -167,7 +167,7 @@ Files that do not fit into the room or integration categories:
 | [home_assistant.yaml](home_assistant.yaml) | HA lifecycle, backups, upgrades, purge | [README](home_assistant_README.md) |
 | [time.yaml](time.yaml) | Scheduled automations, bedtime announcements | [README](time_README.md) |
 | [smoke_alarms.yaml](smoke_alarms.yaml) | Smoke alarm coordination, camera snapshots | [README](smoke_alarms_README.md) |
-| [shared_helpers.yaml](shared_helpers.yaml) | Shared logging and motion/dark helpers | [README](shared_helpers_README.md) |
+| [shared_helpers.yaml](shared_helpers.yaml) | Shared logging helper script | [README](shared_helpers_README.md) |
 
 ---
 
