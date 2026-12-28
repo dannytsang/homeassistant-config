@@ -128,12 +128,14 @@ script:
           - alias: Make sure inverter mode schedules are turned off
             action: script.solar_assistant_turn_off_mode_schedules
             data: {}
-          - alias: Only continue if both schedules are off
+          - alias: Only continue if both schedules are confirmed off
             condition: state
             entity_id:
               - switch.growatt_sph_battery_first_slot_1_enabled
               - switch.growatt_sph_grid_first_slot_1_enabled
             state: "off"
+            for:
+              seconds: 30
           - alias: Set inverter mode to battery first
             action: select.select_option
             target:
@@ -174,12 +176,14 @@ script:
           - alias: Make sure inverter mode schedules are turned off
             action: script.solar_assistant_turn_off_mode_schedules
             data: {}
-          - alias: Only continue if both schedules are off
+          - alias: Only continue if both schedules are confirmed off
             condition: state
             entity_id:
               - switch.growatt_sph_battery_first_slot_1_enabled
               - switch.growatt_sph_grid_first_slot_1_enabled
             state: "off"
+            for:
+              seconds: 30
           - choose:
               - conditions:
                   - not:
@@ -327,12 +331,14 @@ script:
           - alias: Make sure inverter mode schedules are turned off
             action: script.solar_assistant_turn_off_mode_schedules
             data: {}
-          - alias: Only continue if both schedules are off
+          - alias: Only continue if both schedules are confirmed off
             condition: state
             entity_id:
               - switch.growatt_sph_battery_first_slot_1_enabled
               - switch.growatt_sph_grid_first_slot_1_enabled
             state: "off"
+            for:
+              seconds: 30
           - alias: Set inverter mode to load first
             action: select.select_option
             target:
@@ -347,7 +353,7 @@ script:
       Disable battery first schedule which is automatically
       set when changing work mode to battery first.
       Gives up and notifies after max_attempts, so callers must check the
-      schedules are off before changing work mode.
+      schedules have been off for 30 seconds before changing work mode.
     variables:
       # Each attempt takes about 5 seconds, so 24 is roughly 2 minutes.
       max_attempts: 24
@@ -395,11 +401,13 @@ script:
                   - switch.growatt_sph_battery_first_slot_1_enabled
                   - switch.growatt_sph_grid_first_slot_1_enabled
                 state: "off"
+                for:
+                  seconds: 30
         then:
           - action: script.send_direct_notification
             data:
               message: >-
-                Could not turn off the inverter schedules after {{ max_attempts }} attempts.
+                Inverter schedules did not stay off for 30 seconds after {{ max_attempts }} attempts.
                 Battery first: {{ states('switch.growatt_sph_battery_first_slot_1_enabled') }}.
                 Grid first: {{ states('switch.growatt_sph_grid_first_slot_1_enabled') }}.
                 Inverter mode has not been changed.
@@ -421,12 +429,14 @@ script:
       - alias: Make sure inverter mode schedules are turned off
         action: script.solar_assistant_turn_off_mode_schedules
         data: {}
-      - alias: Only continue if both schedules are off
+      - alias: Only continue if both schedules are confirmed off
         condition: state
         entity_id:
           - switch.growatt_sph_battery_first_slot_1_enabled
           - switch.growatt_sph_grid_first_slot_1_enabled
         state: "off"
+        for:
+          seconds: 30
       - if:
           - or:
               - not:
