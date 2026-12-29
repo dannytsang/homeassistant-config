@@ -769,10 +769,9 @@ script:
                           title: EcoFlow
                           log_level: "Debug"
                   - if:
-                      - not:
-                          - condition: state
-                            entity_id: number.kitchen_ecoflow_ac_charging_power
-                            state: "{{ kitchen_target_charge_rate }}"
+                      - condition: template
+                        value_template: >-
+                          {{ kitchen_target_charge_rate|int(0) != states('number.kitchen_ecoflow_ac_charging_power')|int(0) }}
                     then:
                       - action: script.ecoflow_set_charge_rate
                         data:
