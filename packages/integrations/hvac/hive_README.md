@@ -77,7 +77,7 @@ Power-user note: `set_how_water_to_on` is the actual script entity name in YAML,
 | Heating duration | Today, last 24 hours, yesterday, this week, last week, this month, last month. |
 | Hot-water duration | Today, last 24 hours, yesterday, this week, this month. |
 
-Heating history uses `sensor.thermostat_action == heating`. Hot-water history uses `sensor.hotwater_state == ON`.
+Heating history uses `sensor.thermostat_action == heating`. Hot-water history uses `sensor.hive_running_state_water == heat`.
 
 ## Troubleshooting
 
