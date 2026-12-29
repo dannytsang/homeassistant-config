@@ -142,14 +142,14 @@ automation:
         entity_id:
           - sensor.kitchen_freezer_interior_temperature
           - sensor.utility_freezer_interior_temperature
-        above: -15
+        above: -11
     conditions: []
     actions:
       - action: script.send_direct_notification
         metadata: {}
         data:
           message: >-
-            {{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} temperature is above safe temperature of -15c
+            {{ state_attr(trigger.entity_id, 'friendly_name') or trigger.entity_id }} temperature is above safe temperature of -11c
             ({{ states(trigger.entity_id, with_unit=true) }})
           title: >-
             ☠️{% if trigger.entity_id == 'sensor.kitchen_freezer_interior_temperature' %}
@@ -177,13 +177,13 @@ automation:
             above: 8
           - condition: numeric_state
             entity_id: sensor.utility_fridge_interior_temperature
-            above: 10
+            above: 8
           - condition: numeric_state
             entity_id: sensor.kitchen_freezer_interior_temperature
-            above: -15
+            above: -11
           - condition: numeric_state
             entity_id: sensor.utility_freezer_interior_temperature
-            above: -15
+            above: -11
     actions:
       - action: script.send_direct_notification
         metadata: {}
@@ -191,9 +191,9 @@ automation:
           message: >-
             {% set limits = {
               'sensor.fridge_interior_temperature': 8,
-              'sensor.utility_fridge_interior_temperature': 10,
-              'sensor.kitchen_freezer_interior_temperature': -15,
-              'sensor.utility_freezer_interior_temperature': -15
+              'sensor.utility_fridge_interior_temperature': 8,
+              'sensor.kitchen_freezer_interior_temperature': -11,
+              'sensor.utility_freezer_interior_temperature': -11
             } %}
             {% set warm = namespace(items=[]) %}
             {% for entity, limit in limits.items() if states(entity)|float(-99) > limit %}
