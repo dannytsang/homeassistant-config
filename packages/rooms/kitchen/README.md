@@ -8,7 +8,7 @@ This documentation covers both YAML files in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `kitchen.yaml` | Main kitchen behavior | 27 automations, 16 scenes, 6 scripts, 13 history/mould sensors, 6 template sensor groups |
+| `kitchen.yaml` | Main kitchen behavior | 27 automations, 16 scenes, 6 scripts, 12 history sensors, 6 template sensor groups |
 | `meater.yaml` | MEATER probe logging | 2 automations |
 
 ## Quick Summary
@@ -87,7 +87,7 @@ flowchart LR
 | Oven | 3 automations, 1 script | Detects preheat, resets the preheat helper, and announces long-on events. |
 | Dishwasher | 4 automations, 1 script | Tracks cycle state, completion, tablet usage, and tablet stock. |
 | General/safety | 6 automations | Paper drawer alert, grid-use RGB signalling, smoke alarm response, kettle boiled announcement, and alarm-mode motion logging. |
-| Sensors | 13 history/mould sensors, 6 template groups | Tracks appliance runtime/open time and creates running/alert binary sensors. |
+| Sensors | 12 history sensors, 6 template groups | Tracks appliance runtime/open time and creates running/alert binary sensors. |
 
 ### `meater.yaml`
 
@@ -188,7 +188,6 @@ Power-user note: the timer event automation listens for both cooker and table di
 | Sensor Type | Count | Purpose |
 |-------------|-------|---------|
 | `history_stats` | 12 | Dishwasher runtime, fridge open time, and fridge/freezer runtime over today/yesterday/week/month windows. |
-| `mold_indicator` | 1 | Kitchen mould indicator using kitchen temperature/humidity and outdoor temperature. |
 | Template binary sensors | 6 | Kettle, dishwasher, fridge/freezer, oven, low salt, and no salt states. |
 
 ## Troubleshooting
