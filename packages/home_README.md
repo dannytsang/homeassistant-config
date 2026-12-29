@@ -185,7 +185,7 @@ Sequential shutdown of all major devices and lights. Each step runs in parallel 
 | Bathroom lights | `scene.bathroom_turn_off_light` |
 | Lounge Google TV | `media_player.lounge` off (if not already off/unavailable) |
 | Bedroom Chromecast | `media_player.bedroom_tv` off (if not already off/unavailable) |
-| Living room TV (Harmony) | `remote.living_room` off (if `binary_sensor.tv_powered_on` is `on`) |
+| Living room TV (Android TV remote) | `remote.living_room_living_room_tv` off (if `binary_sensor.tv_powered_on` is `on`) |
 | Bedroom TV | `remote.bedroom_remote` power command (if `binary_sensor.bedroom_tv_powered_on` is `on`) |
 | Harmony hub plug | `switch.harmony_hub_plug` off (if currently on) |
 | Conservatory underfloor heating | Set to default temperature (`input_number.conservatory_default_under_floor_temperature`) in `heat` mode |
