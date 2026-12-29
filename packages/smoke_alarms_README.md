@@ -51,7 +51,7 @@ When no sensor reports `on`, the check ends without sending a reminder or starti
 
 ### `script.analyse_smoke_alarm_image`
 
-Runs independently (`parallel`, up to 8 concurrent assessments) using LLM Vision's existing driveway provider and `qwen3.8:27b` model. Each run takes a new snapshot unless the caller provides `file_path`. For the first kitchen alert, the script also shares that snapshot through the existing home-log attachment route for Danny, Terina and Leo. Reminders omit the attachment. CO-only triggers do not request image analysis.
+Runs independently (`parallel`, up to 8 concurrent assessments) using LLM Vision's existing driveway provider and `qwen4-35b-a3b-abliterated` model. Each run takes a new snapshot unless the caller provides `file_path`. For the first kitchen alert, the script also shares that snapshot through the existing home-log attachment route for Danny, Terina and Leo. Reminders omit the attachment. CO-only triggers do not request image analysis.
 
 The prompt asks for visible threats, evidence-supported possible false-positive causes, and uncertainty. A high-priority household follow-up contains the assessment, or an unavailable message if inference fails or returns no text. It never clears an alarm, suppresses alerts, or changes heating safety actions. Analysis runs independently so inference failures or latency cannot delay the existing safety response. Snapshot failures appear in the script trace.
 
