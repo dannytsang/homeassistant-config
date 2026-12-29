@@ -48,7 +48,7 @@ Sources: OpenWeatherMap, Met Office, and an N8N webhook for weather warnings.
 
 | Automation | Trigger | Result |
 |------------|---------|--------|
-| `Weather: Warning Notification` | `sensor.weather_warning` becomes `true` | Sends Danny and Terina a notification using warning title and link attributes. |
+| `Weather: Warning Notification` | `sensor.weather_warning` becomes `true` | Sends Danny and Terina a notification using warning title and url attributes. |
 | `Weather: Storm Warning` | `sensor.bedroom_air_pressure_difference` rises above `4` | Sends Danny a storm alert. |
 | `Weather: Morning Check For Hot Day Forecast` | 09:00 on weekdays, unless home mode is `Holiday` | Logs the check and calls `script.set_hot_water_to_off`. |
 | `Weather: Afternoon Check For Hot Day Forecast` | 14:00 on weekdays, unless home mode is `Holiday` and hot-water automations are enabled | Logs the check and calls `script.check_and_run_hot_water`. |
@@ -110,7 +110,7 @@ The reboot sequence turns the plug off, waits 30 seconds, then turns it back on.
 | Issue | Check |
 |-------|-------|
 | Blinds do not close on a hot day | `sensor.season`, forecast threshold, garden illuminance threshold, and the room blind scripts. |
-| Weather-warning notification has no link | `sensor.weather_warning` attributes, especially `url` versus `link`. |
+| Weather-warning notification has no link | `sensor.weather_warning` should carry a `url` attribute while a warning is active. |
 | Storm alerts are noisy | `sensor.bedroom_air_pressure_difference` history and threshold of `4`. |
 | Ecowitt keeps rebooting | Whether `sensor.gw2000a_dewpoint` is genuinely frozen or just updates less often than 3 minutes. |
 | Carbon sensors unavailable | `input_text.carbon_intensity_postcode` and API response shape. |
