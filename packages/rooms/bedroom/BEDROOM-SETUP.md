@@ -36,6 +36,7 @@ This is the setup and troubleshooting checklist for the bedroom package. For the
 | `input_number.blind_open_position_threshold` | Shared open-position threshold for blind logic. |
 | `input_number.blind_closed_position_threshold` | Shared closed-position threshold for blind logic. |
 | `input_number.bedroom_blind_closed_threshold` | Bedroom-specific closed threshold used by some routines. |
+| `input_number.bedroom_tv_glare_brightness_threshold` | UI helper (0 to 40000 lx, 3000 to start). Drives `binary_sensor.bedroom_window_glare`: used as is for the front garden sensor, times 1.6 for the weather station fallback, and times 0.67 when the sky is clear and the sun is on the front. |
 | `input_number.forecast_high_temperature` | Temperature threshold used when deciding whether to keep blinds closed after TV use. |
 | `input_number.sleep_timer_duration` | Starting duration for `timer.sleep`. |
 | `input_number.sleep_as_android_time_to_add` | Minutes added when Danny falls back asleep. |
