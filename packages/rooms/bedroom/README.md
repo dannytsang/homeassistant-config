@@ -8,7 +8,7 @@ This documentation covers the YAML files in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `bedroom.yaml` | Main bedroom behavior | 24 automations, 5 scenes, 8 scripts, 5 sensors, 1 template binary sensor |
+| `bedroom.yaml` | Main bedroom behavior | 25 automations, 5 scenes, 8 scripts, 5 sensors, 3 template binary sensors |
 | `sleep_as_android.yaml` | Sleep tracking integration | 8 automations, 1 template binary sensor |
 | `awtrix_light.yaml` | Bedroom clock MQTT notification helper | 1 script |
 
@@ -18,7 +18,7 @@ For non-technical users, the important behavior is:
 
 | Area | What Happens |
 |------|--------------|
-| Blinds | Blinds close after sunset when someone is in bed, at 22:00, when the TV starts in bright daylight, or during hot sunny weather. They open in the morning, when the bed becomes empty during the day, after the TV turns off if it is not too hot, and five minutes after a Sleep as Android alarm if conditions match. |
+| Blinds | Blinds close after sunset when someone is in bed, at 22:00, when there is glare on the TV, or during hot sunny weather. They open in the morning, when the bed becomes empty during the day, when the glare goes or the TV turns off if it is not too hot, and five minutes after a Sleep as Android alarm if conditions match. |
 | Window safety | Blind-closing automations check the bedroom window contact and either skip, wait, or ask before moving the blind when the window is open. |
 | Motion lighting | Bedroom motion turns on soft under-bed lighting and the AWTRIX clock. No motion turns ambient lighting off after 2 minutes and turns the clock off after 30 minutes if the lamps are off. |
 | Fan | The fan turns on when Sleep as Android starts and the room is above 22.5 C. It turns off after 2 hours, after 5 minutes with no mmWave presence, or when the sleep timer finishes. |
@@ -86,13 +86,13 @@ flowchart LR
 | Doors | 4 automations | Turns off stairs lights when the bedroom door closes, handles children door warnings, and pauses TV when the bedroom door opens late at night. |
 | Motion and fan | 7 automations | Controls under-bed ambient lights, AWTRIX clock, and fan timeouts. |
 | Timed blind control | 2 automations | Opens blinds at 08:00, 09:00, or 10:00 based on workday/calendar logic; closes blinds at 22:00. |
-| TV and weather | 2 automations, 1 script | Lowers blinds for daytime TV glare, reopens them after TV use unless it is hot, and closes them during sunny hot weather. |
+| TV and weather | 3 automations, 1 script | Lowers blinds when it is bright enough outside for glare on the TV, reopens them when it gets darker or after TV use unless it is hot, and closes them during sunny hot weather. |
 | Remote control | 6 automations | Handles four remote buttons plus dial brightness up/down for bedroom lamps. |
 | Stairs cleanup | 1 automation | Turns stairs lights off when bedroom lamps are off and the stairs main light comes on. |
 | Scenes | 5 scenes | Ambient on, dim ambient, ambient off, desk lamps on, desk lamps off. |
 | Door alert scripts | 6 scripts | Flash bedroom lamps for Leo/Ashlee door open/close events and coordinate TV pause/resume. |
 | Support scripts | 2 scripts | Weather-based blind closure and sleep-mode clock shutdown. |
-| Sensors | 5 sensors, 2 template binary sensors | TV uptime, mould risk, TV powered-on state, and bed occupancy. |
+| Sensors | 5 sensors, 3 template binary sensors | TV uptime, mould risk, TV powered-on state, bed occupancy, and window glare. |
 
 ### `sleep_as_android.yaml`
 
@@ -117,6 +117,7 @@ The Sleep as Android package receives webhook events, stores the latest event in
 | `input_number.blind_open_position_threshold` | Shared threshold for treating blinds as open. |
 | `input_number.blind_closed_position_threshold` | Shared threshold for treating blinds as closed. |
 | `input_number.bedroom_blind_closed_threshold` | Bedroom-specific closed threshold used by some TV and timed-open logic. |
+| `input_number.bedroom_tv_glare_brightness_threshold` | Front garden light level (lux) above which daylight counts as glare on the bedroom TV. Raise it to keep the blind up more often. |
 
 ## Everyday Behavior
 

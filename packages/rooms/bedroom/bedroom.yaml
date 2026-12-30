@@ -933,13 +933,25 @@ automation:
   # region Plugs / switches
   - id: "1624194131454"
     alias: "Bedroom: TV Turned On During Bright Day"
-    description: ""
+    description: >-
+      Lowers the blind when there is glare on the TV, either as the TV turns on or
+      when it gets bright outside while the TV is already on.
     triggers:
       - trigger: state
         entity_id: binary_sensor.bedroom_tv_powered_on
         from: "off"
         to: "on"
+      - trigger: state
+        entity_id: binary_sensor.bedroom_window_glare
+        from: "off"
+        to: "on"
     conditions:
+      - condition: state
+        entity_id: binary_sensor.bedroom_tv_powered_on
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.bedroom_window_glare
+        state: "on"
       - condition: state
         entity_id: input_boolean.enable_bedroom_blind_automations
         state: "on"
@@ -980,8 +992,10 @@ automation:
                   - action: script.send_to_home_log
                     data:
                       message: >-
-                        🛏️ Bedroom 📺 TV turned on and it's bright. Lowering bedroom
-                        blinds.
+                        🛏️ Bedroom 📺 TV is on and it's bright outside
+                        ({{ state_attr('binary_sensor.bedroom_window_glare', 'brightness') }} lx from
+                        {{ state_attr('binary_sensor.bedroom_window_glare', 'source') }}).
+                        Lowering bedroom blinds.
                       title: "🛏️ bedroom"
                       log_level: "Debug"
                   - action: cover.set_cover_position
@@ -990,6 +1004,54 @@ automation:
                     data:
                       position: 20
             default: []
+    mode: single
+  - id: "1798631400000"
+    alias: "Bedroom: TV On And Glare Has Gone"
+    description: >-
+      Raises the blind again when it gets darker outside while the TV is on. Only
+      acts on a blind part way down, so a fully closed blind is left alone.
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bedroom_window_glare
+        from: "on"
+        to: "off"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.enable_bedroom_blind_automations
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.bedroom_tv_powered_on
+        state: "on"
+      - condition: sun
+        after: sunrise
+      # Don't raise the blind just before it gets dark.
+      - condition: sun
+        before: sunset
+        before_offset: "-01:00:00"
+      - condition: numeric_state
+        entity_id: cover.bedroom_blinds
+        attribute: current_position
+        above: input_number.blind_closed_position_threshold
+        below: input_number.bedroom_blind_closed_threshold
+      # Keep the blind down on hot days.
+      - condition: numeric_state
+        entity_id: weather.home
+        attribute: temperature
+        below: input_number.forecast_high_temperature
+    actions:
+      - parallel:
+          - action: script.send_to_home_log
+            data:
+              message: >-
+                📺 TV is on but it's no longer bright outside
+                ({{ state_attr('binary_sensor.bedroom_window_glare', 'brightness') }} lx from
+                {{ state_attr('binary_sensor.bedroom_window_glare', 'source') }}).
+                Opening blinds.
+              title: "🛏️ bedroom"
+              log_level: "Debug"
+          - action: cover.open_cover
+            target:
+              entity_id: cover.bedroom_blinds
     mode: single
   # region Remotes
   - id: "1699308571386"
@@ -1898,3 +1960,55 @@ template:
           top_right: "{{ states('sensor.bed_top_right') }}"
           bottom_left: "{{ states('sensor.bed_bottom_left') }}"
           bottom_right: "{{ states('sensor.bed_bottom_right') }}"
+  # On when it is bright enough outside to put glare on the bedroom TV.
+  # Uses the front garden light sensor, then the weather station (which reads about
+  # 1.6 times higher) if that is offline, then the weather condition.
+  - triggers:
+      - trigger: state
+        entity_id:
+          - sensor.front_garden_motion_illuminance
+          - sensor.gw2000a_solar_lux
+          - weather.home
+          - input_number.bedroom_tv_glare_brightness_threshold
+          - input_number.living_room_blinds_morning_sun_azimuth_threshold
+          - input_number.living_room_blinds_afternoon_sun_azimuth_threshold
+        to: ~
+      # No "to", so this also runs as the sun moves.
+      - trigger: state
+        entity_id: sun.sun
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    variables:
+      front: "{{ states('sensor.front_garden_motion_illuminance') | float(-1) }}"
+      station: "{{ states('sensor.gw2000a_solar_lux') | float(-1) }}"
+      clear_sky: "{{ states('weather.home') in ['sunny', 'partlycloudy'] and is_state('sun.sun', 'above_horizon') }}"
+      sun_on_front: >-
+        {{ clear_sky
+          and states('input_number.living_room_blinds_morning_sun_azimuth_threshold') | float(115)
+            < state_attr('sun.sun', 'azimuth') | float(0)
+            < states('input_number.living_room_blinds_afternoon_sun_azimuth_threshold') | float(204) }}
+      # Sun shining in through the window is a problem at a lower light level.
+      limit: >-
+        {{ states('input_number.bedroom_tv_glare_brightness_threshold') | float(3000)
+          * (0.67 if sun_on_front else 1) * (1 if front >= 0 else 1.6) }}
+    binary_sensor:
+      - name: Bedroom Window Glare
+        unique_id: 5e0c5b0a-6a0f-4d53-9a55-2f1d7c9be0a4
+        icon: mdi:sun-wireless
+        delay_on: "00:03:00"
+        delay_off: "00:15:00"
+        # Once on, stay on until the light is 15% below the limit.
+        state: >-
+          {% set level = front if front >= 0 else station %}
+          {% if level < 0 %}
+            {{ clear_sky }}
+          {% else %}
+            {{ level > limit * (0.85 if this.state | default('off') == 'on' else 1) }}
+          {% endif %}
+        attributes:
+          brightness: "{{ (front if front >= 0 else station) | round(0) }}"
+          source: "{{ 'front garden' if front >= 0 else 'weather station' if station >= 0 else 'weather' }}"
+          limit: "{{ limit | round(0) }}"
+          sun_on_front: "{{ sun_on_front }}"
