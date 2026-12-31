@@ -117,7 +117,23 @@ automation:
     triggers:
       - trigger: time
         at: "00:00:00"
-    conditions: []
+        id: midnight
+      - trigger: homeassistant
+        event: start
+        id: startup
+    conditions:
+      # A second run would count an extra day without a full charge.
+      - or:
+          - condition: trigger
+            id: midnight
+          - alias: Home Assistant started just after midnight and this has not run yet
+            and:
+              - condition: time
+                before: "00:10:00"
+              - condition: template
+                value_template: >-
+                  {% set last = this.attributes.last_triggered %}
+                  {{ last is none or now() - last > timedelta(minutes=15) }}
     actions:
       - choose:
           - conditions:

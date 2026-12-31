@@ -8,7 +8,7 @@ This documentation covers the YAML file in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `stairs.yaml` | Main stairs behavior | 14 automations, 9 scenes |
+| `stairs.yaml` | Main stairs behavior | 15 automations, 9 scenes |
 
 ## Quick Summary
 
@@ -58,7 +58,7 @@ flowchart TB
 | Motion lighting | 5 automations | Lower ambient lighting, before-bedtime main lighting, before-midnight after-bedtime logic, after-midnight night-light logic, and no-motion shutoff. |
 | Magic Mirror | 2 automations | Motion/night control and weekday daytime no-motion shutdown. |
 | Manual and child doors | 3 automations | Physical switch toggle plus bedroom-door open/closed adjustments after bedtime. |
-| Blinds | 2 automations | Close after sunset plus 1 hour, open at 08:00. |
+| Blinds | 3 automations | Close after sunset plus 1 hour, open at 08:00, and close after a Home Assistant restart that missed the evening close. |
 | Security/status cleanup | 2 automations | Person-detected camera snapshot and front-door status light cleanup. |
 | Scenes | 9 scenes | Main stairs on/off/dim/night, lower stairs on/dim/off, landing blue/red status. |
 
@@ -135,6 +135,7 @@ Power-user note: the YAML defines two identical lower-stairs off triggers. The e
 | `Stairs: Magic Mirror Control (Motion/Night)` | Turns on `switch.magic_mirror_plug` from living room or lower-stairs motion if mirror automations and stairs motion triggers are enabled. Turns it off from lower-stairs no motion for 3 minutes or the 23:30 trigger, but only between 23:00 and 05:00. |
 | `MagicMirror: Turn Off Based On Time During Weekday` | Turns off the Magic Mirror when lower-stairs motion has been off for 5 minutes between 09:00 and 17:30 Monday-Friday. |
 | `Stairs: Close Blinds At Night` | Closes `cover.stairs_blinds` 1 hour after sunset if currently open and blind automations are enabled. |
+| `Stairs: Close Blinds After Startup` | Runs `Stairs: Close Blinds At Night` if Home Assistant starts within 10 minutes after its time and it has not already run. |
 | `Stairs: Open Blinds In The Morning` | Opens `cover.stairs_blinds` at 08:00 if currently closed and blind automations are enabled. |
 | `Stairs: Person Detected` | When the alarm is `armed_away`, snapshots `camera.stairs_high_resolution_channel` and posts the file path from `input_text.latest_frigate_upstairs_person_file_path`. |
 | `Stairs: Front Door Status On For Long Time` | Turns off `light.stairs_ambient` after it has been on for 3 or 5 minutes while `binary_sensor.front_door` is closed. |
