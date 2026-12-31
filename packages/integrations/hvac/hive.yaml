@@ -24,89 +24,98 @@ automation:
               - person.danny
     mode: single
   - id: "1666470473974"
-    alias: "HVAC: Heating Turned On"
-    description: "Also check every 5 minutes for back to back schedules"
+    alias: "HVAC: Set Heating Temperature"
+    description: >-
+      Sends the wanted temperature to Hive when it changes and checks it every 5 minutes, so a missed command is sent again.
+      A change made by hand stays until the wanted temperature next changes.
     trace:
       stored_traces: 40
     triggers:
       - trigger: state
-        entity_id:
-          - schedule.central_heating
+        entity_id: sensor.central_heating_wanted_temperature
+        not_from:
+          - "unavailable"
+          - "unknown"
+        not_to:
+          - "unavailable"
+          - "unknown"
+        id: start_again
+      - trigger: state
+        entity_id: input_boolean.enable_central_heating_automations
+        from: "off"
         to: "on"
+        id: start_again
+      - trigger: state
+        entity_id: binary_sensor.hive_heating_boost
+        from: "on"
+        to: "off"
+        id: start_again
+      - trigger: state
+        entity_id: binary_sensor.central_heating_changed_by_hand
+        from: "off"
+        to: "on"
+        id: changed_by_hand
+      - trigger: state
+        entity_id: climate.hive_climate
+        attribute: temperature
+        for:
+          seconds: 5
       - trigger: time_pattern
         minutes: "/5"
-    conditions:
-      - or:
-          - condition: not
-            conditions:
-              - alias: Thermostat temperature is the same as schedule temperature
-                condition: template
-                value_template: "{{ state_attr('climate.hive_climate', 'temperature') == state_attr('schedule.central_heating', 'temperature') }}"
-          - condition: not
-            conditions:
-              - condition: state
-                entity_id: climate.hive_climate
-                state: "heat"
-      - condition: state
-        entity_id: schedule.central_heating
-        state: "on"
-      - condition: state
-        entity_id: input_boolean.enable_central_heating_automations
-        state: "on"
-      - alias: Boiler safety lockout is off
-        condition: template
-        value_template: "{{ not is_state('input_boolean.boiler_safety_lockout', 'on') }}"
-      - alias: Conservatory door is not open
-        condition: template
-        value_template: "{{ not is_state('binary_sensor.conservatory_door', 'on') }}"
-      - alias: Heating is not being boosted
-        condition: template
-        value_template: "{{ not is_state_attr('climate.hive_climate', 'preset_mode', 'boost') }}"
-    actions:
-      - action: script.check_and_run_central_heating
-        data: {}
-    mode: queued
-    max: 2
-  - id: "1666470473975"
-    alias: "HVAC: Heating Turned Off"
-    description: ""
-    triggers:
-      - trigger: state
-        entity_id:
-          - schedule.central_heating
-        to: "off"
     conditions:
       - condition: state
         entity_id: input_boolean.enable_central_heating_automations
         state: "on"
     actions:
       - choose:
-          - conditions:
-              - condition: state
-                entity_id: input_select.home_mode
-                state: "Holiday"
+          - alias: Forget the last confirmed temperature, so the wanted one is sent
+            conditions:
+              - condition: trigger
+                id: start_again
+            sequence:
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.central_heating_confirmed_temperature
+                data:
+                  value: 0
+          - alias: Changed by hand
+            conditions:
+              - condition: trigger
+                id: changed_by_hand
             sequence:
               - action: script.send_to_home_log
                 data:
                   message: >-
-                    In Holiday mode. Skipping turning off central heating.
+                    Thermostat was changed to {{ state_attr('climate.hive_climate', 'temperature') }}c.
+                    Leaving it until the next schedule change.
                   title: "♨️ :droplet: Boiler"
                   log_level: "Normal"
-        default:
-          - parallel:
-              - action: script.send_to_home_log
-                data:
-                  message: >-
-                    Thermostat switched off. Setting temperature to 7c.
-                  title: "♨️ :droplet: Boiler"
-                  log_level: "Normal"
-              - action: climate.set_temperature
-                target:
-                  entity_id:
-                    - climate.hive_climate
-                data:
-                  hvac_mode: heat
-                  temperature: 7
+      - action: script.check_and_run_central_heating
+        data: {}
+    mode: queued
+    max: 5
+  - id: "1798718400000"
+    alias: "HVAC: Clear Stay On"
+    description: "Stay on applies to one night. The 06:00 trigger covers a restart at the chosen time."
+    triggers:
+      - trigger: time
+        at: input_datetime.central_heating_stay_on_until
+      - trigger: time
+        at: "06:00:00"
+        id: fallback
+    conditions:
+      - condition: state
+        entity_id: input_boolean.central_heating_stay_on
+        state: "on"
+      - alias: The 06:00 fallback leaves a later morning time alone
+        condition: template
+        value_template: >-
+          {{ trigger.id != 'fallback'
+          or not '06:00:00' < states('input_datetime.central_heating_stay_on_until') < '12:00:00' }}
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.central_heating_stay_on
     mode: single
   - id: "1740955286496"
     alias: "HVAC: Unavailable"
@@ -340,6 +349,130 @@ automation:
                   priority: high
     mode: single
 
+input_boolean:
+  central_heating_stay_on:
+    name: "Central Heating Stay On"
+    icon: mdi:weather-night
+
+input_datetime:
+  central_heating_stay_on_until:
+    name: "Central Heating Stay On Until"
+    has_date: false
+    has_time: true
+    icon: mdi:clock-end
+
+input_number:
+  # The last wanted temperature that Hive has reported back. Set by script.check_and_run_central_heating.
+  # No initial value, so it survives a restart.
+  central_heating_confirmed_temperature:
+    name: "Central Heating Confirmed Temperature"
+    min: 0
+    max: 32
+    step: 0.5
+    unit_of_measurement: "°C"
+    mode: box
+    icon: mdi:thermometer-check
+
+template:
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+      - trigger: time
+        at: "00:00:10"
+      - trigger: time_pattern
+        minutes: 1
+      - trigger: state
+        entity_id:
+          - binary_sensor.workday_sensor
+          - calendar.tsang_children
+    actions:
+      - action: calendar.get_events
+        target:
+          entity_id: calendar.tsang_children
+        data:
+          start_date_time: "{{ now().strftime('%Y-%m-%d 00:00:00') }}"
+          duration:
+            hours: 24
+        response_variable: calendars
+        continue_on_error: true
+    binary_sensor:
+      - name: "Central Heating Day Off"
+        unique_id: 0b0f5a53-6a0c-4d57-9c43-0d6f5f0c7d11
+        icon: mdi:calendar-star
+        # On for bank holidays, weekends and all-day school holiday events. Keeps its state when the calendar can't be read.
+        state: >-
+          {% if is_state('binary_sensor.workday_sensor', 'off') %}
+            {{ true }}
+          {% elif calendars is defined and 'calendar.tsang_children' in calendars %}
+            {% set today = now().strftime('%Y-%m-%d') %}
+            {% set ns = namespace(day_off=false) %}
+            {% for event in calendars['calendar.tsang_children'].events %}
+              {% if event.start|length == 10 and event.start <= today < event.end
+                and event.summary|lower is search('half term|holiday|occasional day|inset') %}
+                {% set ns.day_off = true %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.day_off }}
+          {% else %}
+            {{ this.state == 'on' }}
+          {% endif %}
+  - binary_sensor:
+      - name: "Central Heating Door Left Open"
+        unique_id: 5e1c1d3a-1f0e-4a6d-8b7e-6b8a4f2d9c22
+        icon: mdi:door-open
+        state: "{{ is_state('binary_sensor.conservatory_door', 'on') }}"
+        delay_on:
+          minutes: 2
+      - name: "Central Heating Changed By Hand"
+        unique_id: c7a2d9b4-3e58-4f16-9a0b-2d1e7c5f8a33
+        icon: mdi:hand-back-right
+        availability: >-
+          {{ is_number(state_attr('climate.hive_climate', 'temperature'))
+          and is_number(states('sensor.central_heating_wanted_temperature')) }}
+        state: >-
+          {% set wanted = states('sensor.central_heating_wanted_temperature')|float(0) %}
+          {{ states('input_number.central_heating_confirmed_temperature')|float(0) == wanted
+          and (state_attr('climate.hive_climate', 'temperature')|float(0) != wanted
+          or is_state('climate.hive_climate', 'off'))
+          and is_state('input_boolean.enable_central_heating_automations', 'on')
+          and not is_state('binary_sensor.hive_heating_boost', 'on')
+          and not is_state_attr('climate.hive_climate', 'preset_mode', 'boost') }}
+        delay_on:
+          seconds: 5
+    sensor:
+      - name: "Central Heating Wanted Temperature"
+        unique_id: 91d4b6e0-7c2f-4b83-a5d1-f3e8a6c0b744
+        icon: mdi:home-thermometer
+        device_class: "temperature"
+        unit_of_measurement: "°C"
+        availability: >-
+          {{ states('schedule.central_heating') in ['on', 'off']
+          and not is_state('input_select.home_mode', ['unknown', 'unavailable']) }}
+        # The first rule that applies wins. 7c is off.
+        state: >-
+          {% set schedule = 'schedule.central_heating' %}
+          {% if now().isoweekday() < 6 and is_state('binary_sensor.central_heating_day_off', 'on')
+            and states('schedule.central_heating_day_off') in ['on', 'off'] %}
+            {% set schedule = 'schedule.central_heating_day_off' %}
+          {% endif %}
+          {% set time_now = now().strftime('%H:%M:%S') %}
+          {% set until = states('input_datetime.central_heating_stay_on_until') %}
+          {% set before_until = time_now >= '12:00:00' or time_now < until if until < '12:00:00'
+            else '12:00:00' <= time_now < until %}
+          {% if is_state('input_boolean.boiler_safety_lockout', 'on')
+            or is_state('binary_sensor.central_heating_door_left_open', 'on')
+            or is_state('input_select.home_mode', 'Holiday') %}
+            7
+          {% elif is_state(schedule, 'on') %}
+            {{ state_attr(schedule, 'temperature')|float(20) }}
+          {% elif is_state('input_boolean.central_heating_stay_on', 'on') and before_until %}
+            22
+          {% else %}
+            7
+          {% endif %}
+
 schedule:
   central_heating:
     name: "Central Heating Schedule"
@@ -366,14 +499,6 @@ schedule:
         data:
           temperature: 20
       - from: "14:00:00"
-        to: "18:00:00"
-        data:
-          temperature: 22
-      - from: "18:00:00"
-        to: "20:00:00"
-        data:
-          temperature: 20
-      - from: "20:00:00"
         to: "22:00:00"
         data:
           temperature: 22
@@ -400,14 +525,6 @@ schedule:
         data:
           temperature: 20
       - from: "14:00:00"
-        to: "18:00:00"
-        data:
-          temperature: 22
-      - from: "18:00:00"
-        to: "20:00:00"
-        data:
-          temperature: 20
-      - from: "20:00:00"
         to: "22:00:00"
         data:
           temperature: 22
@@ -421,14 +538,6 @@ schedule:
         data:
           temperature: 20
       - from: "14:00:00"
-        to: "18:00:00"
-        data:
-          temperature: 22
-      - from: "18:00:00"
-        to: "21:00:00"
-        data:
-          temperature: 20
-      - from: "21:00:00"
         to: "22:30:00"
         data:
           temperature: 22
@@ -447,15 +556,75 @@ schedule:
           temperature: 22
     sunday:
       - from: "07:30:00"
-        to: "17:00:00"
+        to: "22:00:00"
         data:
           temperature: 22
-      - from: "17:00:00"
-        to: "18:30:00"
+  # Weekdays with no school or work follow Saturday. See binary_sensor.central_heating_day_off.
+  central_heating_day_off:
+    name: "Central Heating Day Off Schedule"
+    monday:
+      - from: "07:30:00"
+        to: "10:00:00"
+        data:
+          temperature: 22
+      - from: "10:00:00"
+        to: "13:30:00"
         data:
           temperature: 20
-      - from: "18:30:00"
-        to: "22:00:00"
+      - from: "13:30:00"
+        to: "23:00:00"
+        data:
+          temperature: 22
+    tuesday:
+      - from: "07:30:00"
+        to: "10:00:00"
+        data:
+          temperature: 22
+      - from: "10:00:00"
+        to: "13:30:00"
+        data:
+          temperature: 20
+      - from: "13:30:00"
+        to: "23:00:00"
+        data:
+          temperature: 22
+    wednesday:
+      - from: "07:30:00"
+        to: "10:00:00"
+        data:
+          temperature: 22
+      - from: "10:00:00"
+        to: "13:30:00"
+        data:
+          temperature: 20
+      - from: "13:30:00"
+        to: "23:00:00"
+        data:
+          temperature: 22
+    thursday:
+      - from: "07:30:00"
+        to: "10:00:00"
+        data:
+          temperature: 22
+      - from: "10:00:00"
+        to: "13:30:00"
+        data:
+          temperature: 20
+      - from: "13:30:00"
+        to: "23:00:00"
+        data:
+          temperature: 22
+    friday:
+      - from: "07:30:00"
+        to: "10:00:00"
+        data:
+          temperature: 22
+      - from: "10:00:00"
+        to: "13:30:00"
+        data:
+          temperature: 20
+      - from: "13:30:00"
+        to: "23:00:00"
         data:
           temperature: 22
 
@@ -542,73 +711,83 @@ script:
     icon: mdi:hvac
     trace:
       stored_traces: 40
+    variables:
+      wanted: "{{ states('sensor.central_heating_wanted_temperature')|float(0) }}"
+      current: "{{ state_attr('climate.hive_climate', 'temperature')|float(0) }}"
+      confirmed: "{{ states('input_number.central_heating_confirmed_temperature')|float(0) }}"
     sequence:
       - choose:
-          - alias: Boiler safety lockout is on
+          - alias: Wanted temperature or thermostat is unavailable
             conditions:
               - condition: template
-                value_template: "{{ is_state('input_boolean.boiler_safety_lockout', 'on') }}"
+                value_template: "{{ wanted == 0 or current == 0 }}"
+            sequence: []
+          - alias: Heating is being boosted
+            conditions:
+              - condition: template
+                value_template: >-
+                  {{ not is_state('input_boolean.boiler_safety_lockout', 'on')
+                  and (is_state('binary_sensor.hive_heating_boost', 'on')
+                  or is_state_attr('climate.hive_climate', 'preset_mode', 'boost')) }}
+            sequence: []
+          - alias: Thermostat has the wanted temperature
+            conditions:
+              - condition: state
+                entity_id: climate.hive_climate
+                state: "heat"
+              - condition: template
+                value_template: "{{ current == wanted }}"
             sequence:
-              - action: script.send_to_home_log
-                data:
-                  message: "Boiler safety lockout is on. Skipping turning on central heating."
-                  title: "♨️ :droplet: Boiler"
-                  log_level: "Normal"
+              - if:
+                  - condition: template
+                    value_template: "{{ confirmed != wanted }}"
+                then:
+                  - action: input_number.set_value
+                    target:
+                      entity_id: input_number.central_heating_confirmed_temperature
+                    data:
+                      value: "{{ wanted }}"
+          - alias: Thermostat had the wanted temperature and was changed since
+            conditions:
+              - condition: template
+                value_template: "{{ confirmed == wanted and not is_state('input_boolean.boiler_safety_lockout', 'on') }}"
+              - condition: not
+                conditions:
+                  - condition: state
+                    entity_id: climate.hive_climate
+                    state: "auto"
+            sequence: []
           - alias: Conservatory door is open
             conditions:
+              - condition: state
+                entity_id: binary_sensor.conservatory_door
+                state: "on"
               - condition: template
-                value_template: "{{ is_state('binary_sensor.conservatory_door', 'on') }}"
+                value_template: "{{ wanted > 7 }}"
             sequence:
               - action: script.send_to_home_log
                 data:
                   message: "Conservatory door is open. Skipping turning on central heating."
                   title: "♨️ :droplet: Boiler"
                   log_level: "Normal"
-          - conditions:
-              - condition: state
-                entity_id: input_select.home_mode
-                state: "Holiday"
-            sequence:
-              - alias: Post notification if schedule turned on only
-                action: script.send_to_home_log
+        default:
+          - parallel:
+              - action: script.send_to_home_log
                 data:
                   message: >-
-                    In Holiday mode. Skipping turning on central heating.
+                    {{ 'Thermostat switched on.' if wanted > 7 else 'Thermostat switched off.' }}
+                    Setting temperature to {{ wanted }}c.
                   title: "♨️ :droplet: Boiler"
                   log_level: "Normal"
-          - conditions:
-              - or:
-                  - condition: not
-                    conditions:
-                      - alias: Thermostat temperature is the same as schedule temperature
-                        condition: template
-                        value_template: "{{ state_attr('climate.hive_climate', 'temperature') == state_attr('schedule.central_heating', 'temperature') }}"
-                  - condition: not
-                    conditions:
-                      - condition: state
-                        entity_id: climate.hive_climate
-                        state: "heat"
-              - condition: state
-                entity_id: schedule.central_heating
-                state: "on"
-            sequence:
-              - parallel:
-                  - action: script.send_to_home_log
-                    data:
-                      message: >-
-                        Thermostat switched on. Setting temperature to {{ state_attr('schedule.central_heating', 'temperature') }}.
-                      title: "♨️ :droplet: Boiler"
-                      log_level: "Normal"
-                  - action: climate.set_temperature
-                    target:
-                      entity_id:
-                        - climate.hive_climate
-                    data:
-                      hvac_mode: heat
-                      temperature: "{{ state_attr('schedule.central_heating', 'temperature') }}"
-        default: []
+              - action: climate.set_temperature
+                target:
+                  entity_id:
+                    - climate.hive_climate
+                data:
+                  hvac_mode: heat
+                  temperature: "{{ wanted }}"
     mode: queued
-    max: 2
+    max: 5
   hvac_turn_off_heater_schedule:
     alias: "HVAC: Turn Off Heater Schedule"
     sequence:

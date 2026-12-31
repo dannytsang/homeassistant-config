@@ -8,7 +8,7 @@ This documentation covers all YAML files in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `hive.yaml` | Central heating and Hive hot-water control | 10 automations, 8 scripts, 1 schedule, 12 history-stat sensors |
+| `hive.yaml` | Central heating and Hive hot-water control | 10 automations, 8 scripts, 2 schedules, 3 helpers, 4 template entities, 12 history-stat sensors |
 | `eddi.yaml` | MyEnergi Eddi hot-water diversion and boost control | 4 automations, 4 scripts, 1 input number, 1 utility meter |
 | `hvac.yaml` | TRV synchronisation, radiator alerts, and boiler delta sensors | 2 automations, 30 sensors |
 
@@ -16,7 +16,7 @@ This documentation covers all YAML files in this folder:
 
 | Area | What Happens |
 |------|--------------|
-| Central heating | `schedule.central_heating` sets `climate.hive_climate` to the scheduled temperature while automations are enabled. |
+| Central heating | `sensor.central_heating_wanted_temperature` works out the temperature from the schedule, day type and overrides. It is sent to `climate.hive_climate` while automations are enabled. |
 | Hot water | `schedule.hot_water` turns Hive hot water on and off unless holiday mode or Eddi-heated-water checks say not to. |
 | Hot-water safety | A 30-minute timer checks that pump temperature rose after hot water was turned on. |
 | Eddi | Solar diversion is logged, stopped after tank max temperature when appropriate, and boosted during zero/negative or scheduled cheap-rate periods. |
@@ -84,7 +84,9 @@ This file is the TRV and radiator-monitoring layer.
 | `input_boolean.enable_central_heating_automations` | Master switch for central-heating schedule automation. |
 | `input_boolean.enable_hot_water_automations` | Master switch for hot-water automations. |
 | `input_boolean.enable_eddi_automations` | Master switch for Eddi automations. |
-| `input_select.home_mode` | `Holiday` suppresses scheduled heating/hot-water actions in several branches. |
+| `input_boolean.central_heating_stay_on` | Keeps the heating on past the evening switch-off, for one night. |
+| `input_datetime.central_heating_stay_on_until` | When that night's heating stops. |
+| `input_select.home_mode` | `Holiday` sets heating to 7 C and suppresses scheduled hot-water actions in several branches. |
 | `input_number.hot_water_solar_diverter_boiler_cut_off` | Eddi energy threshold above which boiler hot water can be skipped. |
 | `input_number.eddi_boost_duration_minutes` | Eddi boost duration for cheap-rate or scheduled boost decisions, 5-60 minutes. |
 
@@ -92,20 +94,22 @@ This file is the TRV and radiator-monitoring layer.
 
 ### Central Heating Schedule
 
-`HVAC: Heating Turned On` runs when `schedule.central_heating` turns on and every 5 minutes while the schedule is active. It calls `script.check_and_run_central_heating` if the thermostat is not already in heat mode or its temperature differs from the active schedule slot. It waits while the conservatory door is open or the heating is being boosted.
+`HVAC: Set Heating Temperature` runs when `sensor.central_heating_wanted_temperature` changes and every 5 minutes. It calls `script.check_and_run_central_heating`, which sends the wanted temperature to Hive.
 
 ```mermaid
 flowchart TD
-    Schedule[Central heating schedule on or 5 min tick] --> Enabled{Heating automations enabled?}
+    Tick[Wanted temperature changed or 5 min tick] --> Enabled{Heating automations enabled?}
     Enabled -->|No| Stop[Do nothing]
-    Enabled -->|Yes| Mismatch{Mode or temperature mismatch?}
-    Mismatch -->|No| Stop
-    Mismatch -->|Yes| Holiday{Home mode Holiday?}
-    Holiday -->|Yes| LogHoliday[Log skip]
-    Holiday -->|No| Heat[Set climate.hive_climate to schedule temperature]
+    Enabled -->|Yes| Boost{Being boosted?}
+    Boost -->|Yes| Stop
+    Boost -->|No| Match{Thermostat has the wanted temperature?}
+    Match -->|Yes| Confirm[Remember it as confirmed]
+    Match -->|No| Hand{Confirmed earlier, so changed by hand?}
+    Hand -->|Yes| Stop
+    Hand -->|No| Send[Set climate.hive_climate to the wanted temperature]
 ```
 
-When the schedule turns off, `HVAC: Heating Turned Off` sets `climate.hive_climate` to heat mode at 7 C unless home mode is `Holiday`, where it logs a skip.
+The rules behind the wanted temperature are in the [Hive details](hive_README.md#central-heating-schedule).
 
 ### Hot Water
 
@@ -158,7 +162,7 @@ flowchart TD
 
 | Issue | Check |
 |-------|-------|
-| Heating did not start | `schedule.central_heating`, `input_boolean.enable_central_heating_automations`, `input_select.home_mode`, and `climate.hive_climate`. |
+| Heating did not start | `sensor.central_heating_wanted_temperature`, `binary_sensor.central_heating_changed_by_hand`, `input_boolean.enable_central_heating_automations`, `input_select.home_mode`, and `climate.hive_climate`. |
 | Heating setpoint looks wrong | The active schedule slot `temperature` attribute and `sensor.thermostat_target_temperature`. |
 | Hot water did not turn on | `select.hive_water_mode`, `timer.hot_water_on`, and `sensor.central_heating_pump_temperature`. |
 | Boiler hot-water run was skipped | `sensor.myenergi_eddi_energy_consumed_per_heating_cycle` versus `input_number.hot_water_solar_diverter_boiler_cut_off`. |
