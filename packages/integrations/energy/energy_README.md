@@ -39,7 +39,7 @@ flowchart TB
 | `Energy: Battery Charged And Forecasted Excess Solar` | Battery SoC rises above `input_number.battery_charged_notification` | Calls `script.energy_notify_excess_solar` when this/next hour solar is forecast and inverter is not `Battery first`. |
 | `Energy: Solar Forecast Tomorrow` | 21:00 | On Agile tariff, updates Solcast, updates the low-forecast counter, and sends tomorrow's forecast. |
 | `Energy: Battery Charged Today` | Battery SoC rises above `input_number.growatt_battery_charged_threshold` | Marks `input_boolean.battery_charged_today` on and resets the not-charged counter if needed. |
-| `Energy: Reset Battery Charged Today` | Midnight | Resets the charged-today flag or increments `input_number.consecutive_days_battery_not_charged`. |
+| `Energy: Reset Battery Charged Today` | Midnight, or Home Assistant starting before 00:10 if the midnight run was missed | Resets the charged-today flag or increments `input_number.consecutive_days_battery_not_charged`. |
 | `Energy: Solar Production exceed threshold` | Today's forecast rises above `input_number.solar_generation_minimum_threshold` | Logs that production is above threshold. |
 | `Energy: Consecutive Days Battery Not Charged` | Not-charged counter above 6 | Notifies Danny. |
 | `Energy: Consecutive Low Solar Generation` | Low-forecast counter above 6 | Notifies Danny. |

@@ -930,6 +930,34 @@ automation:
                 target:
                   entity_id: cover.bedroom_blinds
     mode: single
+  - id: "1798675200008"
+    alias: "Bedroom: Evening Close Blinds After Startup"
+    description: "Runs the evening close if a restart made Home Assistant miss it by up to 10 minutes"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: time
+        after: "22:00:00"
+        before: "22:10:00"
+      - condition: state
+        entity_id: automation.bedroom_evening_timed_blinds
+        state: "on"
+      - alias: It has not already run this evening
+        condition: template
+        value_template: >-
+          {% set last = state_attr('automation.bedroom_evening_timed_blinds', 'last_triggered') %}
+          {{ last is none or now() - last > timedelta(minutes=15) }}
+    actions:
+      - alias: Give the blinds and window sensors time to report
+        delay:
+          minutes: 2
+      - action: automation.trigger
+        target:
+          entity_id: automation.bedroom_evening_timed_blinds
+        data:
+          skip_condition: false
+    mode: single
   # region Plugs / switches
   - id: "1624194131454"
     alias: "Bedroom: TV Turned On During Bright Day"

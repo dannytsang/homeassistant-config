@@ -792,6 +792,37 @@ automation:
             target:
               entity_id: cover.stairs_blinds
     mode: single
+  - id: "1798675200009"
+    alias: "Stairs: Close Blinds After Startup"
+    description: "Runs the evening close if a restart made Home Assistant miss it by up to 10 minutes"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: sun
+        after: sunset
+        after_offset: "01:00:00"
+      - condition: sun
+        before: sunset
+        before_offset: "01:10:00"
+      - condition: state
+        entity_id: automation.stairs_close_blinds_at_night
+        state: "on"
+      - alias: It has not already run this evening
+        condition: template
+        value_template: >-
+          {% set last = state_attr('automation.stairs_close_blinds_at_night', 'last_triggered') %}
+          {{ last is none or now() - last > timedelta(minutes=15) }}
+    actions:
+      - alias: Give the blinds and window sensors time to report
+        delay:
+          minutes: 2
+      - action: automation.trigger
+        target:
+          entity_id: automation.stairs_close_blinds_at_night
+        data:
+          skip_condition: false
+    mode: single
   - id: "1630760149356"
     alias: "Stairs: Open Blinds In The Morning"
     description: ""
