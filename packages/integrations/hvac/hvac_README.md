@@ -15,7 +15,7 @@ Source YAML: `hvac.yaml`
 | Area | What Happens |
 |------|--------------|
 | TRV sync | When `sensor.thermostat_target_temperature` changes, six radiator TRVs are set to that temperature. |
-| Minimum target | When a lived in room's TRV target falls below 20°C, it is set to 22°C. Targets are never lowered. |
+| Manual mode and minimum target | Lived in rooms' TRVs are kept on `manual`. When a target falls below 20°C, it is set to 22°C. Targets are never lowered. |
 | Below-target alerts | Bedroom, Leo's bedroom, living room, and office are monitored for 30 minutes below minimum target. |
 | Boiler idle guard | Alerts are suppressed while `climate.hive_receiver_heat` has `hvac_action: heating`. |
 | Office guard | Office alerts only send if office windows and the conservatory door are both closed. |
@@ -41,7 +41,7 @@ flowchart TB
 |------------|----|---------|--------|
 | `HVAC: House Target Temperature Changed` | `1678125037184` | `sensor.thermostat_target_temperature` changes | Logs the change and sets six TRVs to the new target temperature. |
 | `HVAC: Radiators Below Target Temperature` | `1678271646645` | Monitored radiator temperature stays below its minimum target for 30 minutes | Sends Danny a room-specific radiator call-for-heat notification, unless the boiler is already heating. |
-| `HVAC: Raise Low Radiator Targets` | `1798747200000` | A TRV target stays below 20°C for 10 seconds, or the check every 30 minutes | Sets the low TRVs to 22°C. Covers the same six TRVs as the sync below. Skips a TRV that is off or unavailable. |
+| `HVAC: Keep Radiators On Manual` | `1798747200000` | A TRV switches to `auto` or its target falls below 20°C for 10 seconds, or the check every 30 minutes | Switches TRVs on `auto` to `manual` and sets the low ones to 22°C. Covers the same six TRVs as the sync below. Skips a TRV that is off or unavailable. |
 
 ## TRVs Synced To Main Target
 

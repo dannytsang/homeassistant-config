@@ -117,10 +117,11 @@ automation:
                   - person.danny
     mode: single
   - id: "1798747200000"
-    alias: "HVAC: Raise Low Radiator Targets"
+    alias: "HVAC: Keep Radiators On Manual"
     description: >-
-      The radiator valves run their own timetable, which drops them to 17c several times a day.
-      Sets a lived in room back to 22c when its target falls below 20c. Never turns a radiator down,
+      The radiator valves have their own timetable, which drops them to 17c twice a day.
+      Puts lived in rooms back on manual when a valve is following its timetable, and sets the target
+      to 22c when it falls below 20c. Never turns a radiator down,
       because the Hive thermostat decides when the heating runs. Valves that are switched off are left alone.
     trace:
       stored_traces: 20
@@ -137,11 +138,24 @@ automation:
         below: 20
         for:
           seconds: 10
+      - trigger: state
+        entity_id: *lived_in_radiators
+        attribute: preset_mode
+        to: "auto"
+        for:
+          seconds: 10
       - alias: Check again in case a valve missed the command
         trigger: time_pattern
         minutes: "/30"
     variables:
       radiators: *lived_in_radiators
+      timetable_radiators: >-
+        {{ expand(radiators)
+        | selectattr('state', 'eq', 'heat')
+        | selectattr('attributes.preset_mode', 'defined')
+        | selectattr('attributes.preset_mode', 'eq', 'auto')
+        | map(attribute='entity_id')
+        | list }}
       low_radiators: >-
         {{ expand(radiators)
         | selectattr('state', 'eq', 'heat')
@@ -151,22 +165,44 @@ automation:
         | map(attribute='entity_id')
         | list }}
     conditions:
-      - alias: At least one radiator is set too low
+      - alias: At least one radiator needs changing
         condition: template
-        value_template: "{{ low_radiators | count > 0 }}"
+        value_template: "{{ (timetable_radiators + low_radiators) | count > 0 }}"
     actions:
-      - action: climate.set_temperature
-        target:
-          entity_id: "{{ low_radiators }}"
-        data:
-          temperature: 22
-      - action: script.send_to_home_log
-        data:
-          message: >-
-            Radiator target was below 20c. Raising to 22c:
-            {{ expand(low_radiators) | map(attribute='name') | join(', ') }}.
-          title: ":hotsprings: Radiators"
-          log_level: "Debug"
+      - alias: Stop following the valve timetable
+        if:
+          - condition: template
+            value_template: "{{ timetable_radiators | count > 0 }}"
+        then:
+          - action: climate.set_preset_mode
+            target:
+              entity_id: "{{ timetable_radiators }}"
+            data:
+              preset_mode: "manual"
+          - action: script.send_to_home_log
+            data:
+              message: >-
+                Radiator was following its own timetable. Switching to manual:
+                {{ expand(timetable_radiators) | map(attribute='name') | join(', ') }}.
+              title: ":hotsprings: Radiators"
+              log_level: "Debug"
+      - alias: Raise targets that are too low
+        if:
+          - condition: template
+            value_template: "{{ low_radiators | count > 0 }}"
+        then:
+          - action: climate.set_temperature
+            target:
+              entity_id: "{{ low_radiators }}"
+            data:
+              temperature: 22
+          - action: script.send_to_home_log
+            data:
+              message: >-
+                Radiator target was below 20c. Raising to 22c:
+                {{ expand(low_radiators) | map(attribute='name') | join(', ') }}.
+              title: ":hotsprings: Radiators"
+              log_level: "Debug"
     mode: queued
     max: 6
 
