@@ -52,6 +52,12 @@ automation:
           seconds: 0
         below: input_number.close_blinds_brightness_threshold
     conditions:
+      - alias: Ignore the sensor coming back after a restart or dropout
+        condition: template
+        value_template: >-
+          {{ trigger.platform == 'numeric_state'
+             and trigger.from_state is not none
+             and is_number(trigger.from_state.state) }}
       - condition: state
         entity_id: sensor.season
         state: "summer"
@@ -88,6 +94,8 @@ automation:
             entity_id: cover.ashlees_bedroom_blinds
             attribute: current_position
             below: input_number.blind_closed_position_threshold
+          - condition: sun
+            after: sunrise
           - condition: time
             before: input_datetime.childrens_bed_time
         then:

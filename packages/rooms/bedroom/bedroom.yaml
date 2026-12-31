@@ -946,6 +946,11 @@ automation:
         from: "off"
         to: "on"
     conditions:
+      - alias: Ignore the TV sensor briefly turning off, such as after a restart
+        condition: template
+        value_template: >-
+          {{ trigger.entity_id != 'binary_sensor.bedroom_tv_powered_on'
+             or (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds() >= 120 }}
       - condition: state
         entity_id: binary_sensor.bedroom_tv_powered_on
         state: "on"
