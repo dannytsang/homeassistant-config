@@ -323,6 +323,44 @@ automation:
                   log_level: "Normal"
         default: []
     mode: single
+  - id: "1798675200006"
+    alias: "Alarm: Disconnected After Startup"
+    description: "The disconnected automations need a change to unavailable, so they miss an alarm that never connects after a restart"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions: []
+    actions:
+      - delay:
+          minutes: 5
+      # If the alarm connected and then dropped out, the automations below run by themselves.
+      - condition: state
+        entity_id: alarm_control_panel.house_alarm
+        state: "unavailable"
+        for:
+          minutes: 5
+      - if:
+          - condition: state
+            entity_id: automation.alarm_disconnected
+            state: "on"
+        then:
+          - action: automation.trigger
+            target:
+              entity_id: automation.alarm_disconnected
+            data:
+              skip_condition: false
+      # Alarm: Disconnected For A Period Of Time
+      - if:
+          - condition: state
+            entity_id: automation.alarm_unavailable
+            state: "on"
+        then:
+          - action: automation.trigger
+            target:
+              entity_id: automation.alarm_unavailable
+            data:
+              skip_condition: false
+    mode: single
   - id: "1589026420341"
     alias: "Intruder Alarm: Triggered"
     description: ""

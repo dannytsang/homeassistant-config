@@ -8,7 +8,7 @@ Integration: [ring-mqtt](https://github.com/tsightler/ring-mqtt)
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `alarm.yaml` | Ring Alarm automation and helper scripts | 8 automations, 5 scripts |
+| `alarm.yaml` | Ring Alarm automation and helper scripts | 9 automations, 5 scripts |
 
 ## Quick Summary
 
@@ -19,7 +19,7 @@ Integration: [ring-mqtt](https://github.com/tsightler/ring-mqtt)
 | Presence logic | `script.arm_alarm_overnight` compares home state and distance-from-home sensors for Danny, Terina, and Leo. |
 | Final check | At 02:05, a final safety-net check can notify, flash bedroom lights blue, arm home mode, and lock the front door depending on doors/windows and adult presence. |
 | Triggered alarm | A triggered alarm sends direct, actionable, and critical Home Assistant notifications. The direct message also goes out in quiet hours. |
-| Ring MQTT recovery | If the alarm panel is unavailable for 5 minutes, the Ring MQTT add-on is restarted and success/failure is logged. |
+| Ring MQTT recovery | If the alarm panel is unavailable for 5 minutes, including after a Home Assistant restart, the Ring MQTT add-on is restarted and success/failure is logged. |
 
 ## How Overnight Arming Works
 
@@ -49,7 +49,7 @@ flowchart TD
 
 | Entity | Plain-English Purpose |
 |--------|-----------------------|
-| `input_boolean.enable_alarm_automations` | Master switch for all eight alarm automations. The scripts themselves do not all check this helper. |
+| `input_boolean.enable_alarm_automations` | Master switch for all nine alarm automations. The scripts themselves do not all check this helper. |
 | `schedule.alarm_scheduled_home_mode` | Defines the overnight arming period used by scheduled and door/window-closed arming. |
 | `input_number.long_distance_away_from_home` | Distance threshold used to decide whether an away person is far enough away that the alarm can still arm. |
 | `input_text.restart_ring_mqtt_add_on_timeout` | Wait timeout after restarting the Ring MQTT add-on. |
@@ -77,6 +77,7 @@ flowchart TD
 | `Alarm: Armed` | Alarm panel changes to `armed_away` | Alarm automations enabled | Logs away-mode arming and camera text to the home log. |
 | `Alarm: Disconnected` | Alarm panel is `unavailable` for 1 minute | Alarm automations enabled | Sends Danny and Terina a direct notification. |
 | `Alarm: Disconnected For A Period Of Time` | Alarm panel is `unavailable` for 5 minutes | Alarm automations enabled | Logs, restarts add-on `fdb328a7_ring_mqtt`, waits for recovery, then logs success or failure. |
+| `Alarm: Disconnected After Startup` | 5 minutes after Home Assistant starts | Alarm panel has been `unavailable` throughout; each disconnected automation checks its own conditions | Runs `Alarm: Disconnected` and `Alarm: Disconnected For A Period Of Time`. |
 | `Alarm: Triggered` | Alarm panel changes to `triggered` | Alarm automations enabled | Sends direct notifications to Danny, Terina, and Leo; sends Danny and Terina a Yes/No actionable notification; posts a critical Home Assistant direct notification. |
 
 ## Scripts
