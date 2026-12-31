@@ -109,7 +109,13 @@ automation:
           minutes: 10
           seconds: 0
         below: input_number.close_blinds_brightness_threshold
-    conditions: []
+    conditions:
+      - alias: Ignore the sensor coming back after a restart or dropout
+        condition: template
+        value_template: >-
+          {{ trigger.platform == 'numeric_state'
+             and trigger.from_state is not none
+             and is_number(trigger.from_state.state) }}
     actions:
       - action: script.send_to_home_log
         data:
@@ -121,10 +127,12 @@ automation:
           log_level: "Debug"
       - if:
           - condition: numeric_state
-            entity_id: cover.bedroom_blinds
+            entity_id: cover.leos_bedroom_blinds
             attribute: current_position
             below: input_number.blind_closed_position_threshold
+          # Leo's blinds are only closed for the sun after 14:00.
           - condition: time
+            after: "14:00:00"
             before: input_datetime.childrens_bed_time
         then:
           - action: cover.open_cover

@@ -68,14 +68,14 @@ flowchart TD
 
 ### Light-Level Blind Helper
 
-`Back Garden: Below Direct Sun Light` triggers when `sensor.back_garden_motion_illuminance` stays below `input_number.close_blinds_brightness_threshold` for 10 minutes.
+`Back Garden: Below Direct Sun Light` triggers when `sensor.back_garden_motion_illuminance` stays below `input_number.close_blinds_brightness_threshold` for 10 minutes. It ignores the sensor returning from `unavailable` or `unknown`, such as after a Home Assistant restart.
 
 | Condition | Result |
 |-----------|--------|
-| `cover.bedroom_blinds` current position is below `input_number.blind_closed_position_threshold` and it is before `input_datetime.childrens_bed_time` | Opens `cover.leos_bedroom_blinds`. |
+| `cover.leos_bedroom_blinds` current position is below `input_number.blind_closed_position_threshold` and it is between 14:00 and `input_datetime.childrens_bed_time` | Opens `cover.leos_bedroom_blinds`. |
 | Either condition is false | Only logs the brightness event. |
 
-Power-user note: the condition checks the `current_position` attribute on `cover.bedroom_blinds`, but the action opens `cover.leos_bedroom_blinds`.
+Power-user note: 14:00 matches `script.leos_bedroom_close_blinds_by_weather`, which only closes Leo's blinds for the sun after that time.
 
 ## Power-User Details
 
@@ -83,7 +83,7 @@ Power-user note: the condition checks the `current_position` attribute on `cover
 |------------|----|------|-------|
 | `Shed: Door Closed` | `1618158789152` | `single` | Uses ordered `choose` branches for alarm and conservatory-door context. |
 | `Shed: Motion Detected When Door Is Closed` | `1618158998129` | `single` | Requires shed door state `off`. |
-| `Back Garden: Below Direct Sun Light` | `1660894232445` | `single` | No season condition; runs whenever the brightness trigger fires. |
+| `Back Garden: Below Direct Sun Light` | `1660894232445` | `single` | No season condition; runs whenever brightness genuinely drops below the threshold. |
 
 ## Entity Reference
 
@@ -94,7 +94,6 @@ Power-user note: the condition checks the `current_position` attribute on `cover
 | `alarm_control_panel.house_alarm` | Alarm state used in shed-door logging. |
 | `binary_sensor.conservatory_door` | Conservatory door state used in shed-door logging. |
 | `sensor.back_garden_motion_illuminance` | Back-garden brightness sensor. |
-| `cover.bedroom_blinds` | Position reference used before opening Leo's blinds. |
 | `cover.leos_bedroom_blinds` | Blind opened by the back-garden light-level helper. |
 | `script.send_to_home_log` | Shared logging script. |
 | `script.send_direct_notification` | Shared direct notification script. |
