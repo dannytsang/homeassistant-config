@@ -8,31 +8,39 @@ Source YAML: `hive.yaml`
 |----------|-------|
 | Automations | 10 |
 | Scripts | 8 |
-| Schedules | 1 |
+| Schedules | 2 |
+| Helpers | 1 input boolean, 1 input datetime, 1 input number |
+| Template entities | 3 binary sensors, 1 sensor |
 | History-stat sensors | 12 |
 
 ## Quick Summary
 
 | Area | What Happens |
 |------|--------------|
-| Central heating schedule | Turns `climate.hive_climate` on to the active schedule temperature and sets it to 7 C when the schedule ends. |
+| Central heating schedule | Works out the wanted temperature from the schedule, day type and overrides, then sends it to `climate.hive_climate`. It is checked every 5 minutes, so a missed command, including switch-off, is sent again. |
+| Changes made by hand | A temperature set on the thermostat stays until the wanted temperature next changes. |
+| Stay on | Keeps the heating at 22 C after the evening switch-off until a chosen time, for one night. |
+| Days off | Weekdays that are bank or school holidays follow the Saturday times. |
 | Auto-mode warning | Notifies Danny if the thermostat is switched to `auto`. |
 | Unavailable warning | Notifies Danny and Terina if `climate.hive_climate` is unavailable for 1 hour. |
 | Hot-water schedule | Turns `select.hive_water_mode` to `heat` or `off` based on `schedule.hot_water`. |
-| Holiday protection | Heating and hot-water schedule actions are skipped or reversed in `Holiday` mode. |
+| Holiday protection | `Holiday` mode sets heating to 7 C. Hot-water schedule actions are skipped or reversed. |
 | Hot-water safety timer | Starts a 30-minute timer when hot water turns on, then warns if pump temperature is still below 40 C. |
 
 ## Everyday Flow
 
 ```mermaid
 flowchart TB
-    HeatingSchedule[schedule.central_heating] --> HeatingAuto[Heating automations]
+    HeatingSchedule[schedule.central_heating] --> Wanted[sensor.central_heating_wanted_temperature]
+    DayOff[binary_sensor.central_heating_day_off] --> Wanted
+    StayOn[input_boolean.central_heating_stay_on] --> Wanted
+    Wanted --> HeatingAuto[Heating automation]
     HeatingAuto --> HiveClimate[climate.hive_climate]
     HotWaterSchedule[schedule.hot_water] --> HotWaterAuto[Hot-water automations]
     HotWaterAuto --> HiveWater[select.hive_water_mode]
     HiveWater --> Timer[timer.hot_water_on]
     Timer --> PumpCheck[sensor.central_heating_pump_temperature]
-    HomeMode[input_select.home_mode] --> HeatingAuto
+    HomeMode[input_select.home_mode] --> Wanted
     HomeMode --> HotWaterAuto
 ```
 
@@ -41,8 +49,8 @@ flowchart TB
 | Automation | ID | Trigger | Result |
 |------------|----|---------|--------|
 | `HVAC: Heating Mode Changed To Automatic` | `1666470473973` | `climate.hive_climate` becomes `auto` | Sends Danny a direct warning if central-heating automations are enabled. |
-| `HVAC: Heating Turned On` | `1666470473974` | `schedule.central_heating` on, or every 5 minutes | Calls `script.check_and_run_central_heating` when schedule is active, thermostat mode/temperature need updating, the boiler safety lockout is off, the conservatory door is closed and heating is not being boosted. |
-| `HVAC: Heating Turned Off` | `1666470473975` | `schedule.central_heating` off | Sets `climate.hive_climate` to heat at 7 C, unless home mode is `Holiday`. |
+| `HVAC: Set Heating Temperature` | `1666470473974` | `sensor.central_heating_wanted_temperature` changes, a boost ends, automations are enabled, the thermostat changes, or every 5 minutes | Calls `script.check_and_run_central_heating`. Logs a change made by hand. |
+| `HVAC: Clear Stay On` | `1798718400000` | The chosen time, or 06:00 | Turns off `input_boolean.central_heating_stay_on`. |
 | `HVAC: Unavailable` | `1740955286496` | `climate.hive_climate` unavailable for 1 hour | Notifies Danny and Terina. |
 | `HVAC: Hot Water Mode Changed` | `1666470473972` | `select.hive_water_mode` turns `on` | Logs the mode; in `Holiday` mode, notifies Danny and turns hot water off. |
 | `Central Heating: Turn On Hot Water` | `1662589192400` | `schedule.hot_water` on | Turns hot water on unless disabled, already on, holiday mode, or Eddi cycle energy is above cutoff. |
@@ -58,7 +66,7 @@ flowchart TB
 | `script.set_central_heating_to_away_mode` | Turns off the heating schedule and sets Hive to heat at 7 C. |
 | `script.set_central_heating_to_home_mode` | Runs the central-heating schedule check if Hive is not already heating. |
 | `script.set_central_heating_to_off` | Sets Hive to heat at 7 C and logs schedule turn-off. |
-| `script.check_and_run_central_heating` | Core schedule logic for applying the active schedule temperature. Skipped while the boiler safety lockout is on or the conservatory door is open. |
+| `script.check_and_run_central_heating` | Sends the wanted temperature to Hive unless it is already set, was changed by hand, or the heating is being boosted. Skipped while the conservatory door is open. |
 | `script.hvac_turn_off_heater_schedule` | Logs that the heater schedule is being turned off. |
 | `script.check_and_run_hot_water` | Calls hot-water on or off script depending on `schedule.hot_water`. |
 | `script.set_hot_water_to_off` | Sets `select.hive_water_mode` to `off`, or notifies if Hive water mode is unavailable. |
@@ -68,7 +76,18 @@ Power-user note: `set_how_water_to_on` is the actual script entity name in YAML,
 
 ## Central Heating Schedule
 
-`schedule.central_heating` stores the target temperature on each slot. Weekday mornings start at 06:30, Saturday/Sunday at 07:30, with 20 C and 22 C slots depending on occupancy.
+`schedule.central_heating` stores the target temperature on each slot. Weekday mornings start at 06:30, Saturday/Sunday at 07:30. `schedule.central_heating_day_off` holds the Saturday times for weekdays off.
+
+`sensor.central_heating_wanted_temperature` uses the first rule that applies:
+
+1. Boiler safety lockout, conservatory door open for 2 minutes, or `Holiday` mode: 7 C.
+2. The active schedule slot. On a weekday when `binary_sensor.central_heating_day_off` is on, this is the day off schedule.
+3. Stay on, until `input_datetime.central_heating_stay_on_until`: 22 C. Times before 12:00 mean after midnight.
+4. Otherwise 7 C.
+
+`binary_sensor.central_heating_day_off` is on when `binary_sensor.workday_sensor` is off, or when `calendar.tsang_children` has an all-day event today whose title contains "half term", "holiday", "occasional day" or "inset".
+
+`input_number.central_heating_confirmed_temperature` holds the last wanted temperature Hive reported back. If the thermostat differs from the wanted temperature after that, it was changed by hand. If it was never reported back, the command was missed and is sent again.
 
 ## History Sensors
 
@@ -83,8 +102,9 @@ Heating history uses `sensor.thermostat_action == heating`. Hot-water history us
 
 | Issue | Check |
 |-------|-------|
-| Heating schedule ignored | `input_boolean.enable_central_heating_automations`, `schedule.central_heating`, and `input_select.home_mode`. |
-| Heating target not updating | Active schedule slot `temperature` attribute and `climate.hive_climate` state. |
+| Heating schedule ignored | `sensor.central_heating_wanted_temperature`, `binary_sensor.central_heating_changed_by_hand`, `input_boolean.enable_central_heating_automations` and `input_select.home_mode`. |
+| Wrong times on a day off | `binary_sensor.central_heating_day_off` and the title of the all-day calendar event. |
+| Heating target not updating | `sensor.central_heating_wanted_temperature`, `input_number.central_heating_confirmed_temperature` and `climate.hive_climate` state. |
 | Heating and hot water stay off | `input_boolean.boiler_safety_lockout`. A carbon monoxide alarm turns it on and only a person turns it off. |
 | Hot water does not turn on | `input_boolean.enable_hot_water_automations`, `schedule.hot_water`, `select.hive_water_mode`, and Eddi cutoff comparison. |
 | Hot-water failure alert | `sensor.central_heating_pump_temperature` after the 30-minute timer. |
@@ -98,4 +118,4 @@ Heating history uses `sensor.thermostat_action == heating`. Hot-water history us
 | [Eddi](eddi_README.md) | Solar diverter decisions that can skip boiler hot-water runs. |
 | [TRV coordination](hvac_README.md) | Radiator target and below-target logic. |
 
-*Last updated: 2026-06-27*
+*Last updated: 2026-12-31*
