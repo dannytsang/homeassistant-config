@@ -24,6 +24,7 @@ Start with [packages/README.md](packages/README.md), then the relevant [rooms ov
 ## Change rules
 
 - Make the smallest behaviour-complete change. Preserve aliases, automation mode, delays, timeouts, notification/logging paths, manual overrides, and safety behaviour unless the request changes them.
+- Create input helpers (`input_boolean`, `input_number`, `input_text`, `input_datetime`, `input_select`, `input_button`) as UI helpers in Home Assistant, not in YAML.
 - Use current official Home Assistant documentation for version-sensitive syntax. Local historical notes are not authoritative.
 - Use `action:` for service calls. Use singular `response_variable:` when capturing an action response; do not use `response_variables:`.
 - Use defensive template defaults such as `| float(0)`, `| int(0)`, or `| default(...)` when entity states or attributes can be unavailable.
