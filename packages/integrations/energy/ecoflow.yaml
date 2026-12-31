@@ -253,7 +253,9 @@ automation:
       - trigger: state
         entity_id:
           - switch.ecoflow_kitchen_plug
-        from: unavailable
+        from:
+          - unavailable
+          - unknown
         to: "off"
     conditions:
       - condition: state
@@ -287,7 +289,9 @@ automation:
       - trigger: state
         entity_id:
           - switch.ecoflow_office_plug
-        from: unavailable
+        from:
+          - unavailable
+          - unknown
         to: "off"
     conditions:
       - condition: state
@@ -313,6 +317,66 @@ automation:
             data: {}
             target:
               entity_id: switch.ecoflow_office_plug
+    mode: single
+  - id: "1798675200001"
+    alias: "EcoFlow: Check Low Battery After Startup"
+    description: "Catches a battery that was already low, with its plug off, when Home Assistant started"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions: []
+    actions:
+      - alias: Give the plugs and batteries time to report
+        delay:
+          minutes: 2
+      - condition: state
+        entity_id: input_boolean.enable_ecoflow_automations
+        state: "on"
+      - parallel:
+          - if:
+              - condition: state
+                entity_id: switch.ecoflow_kitchen_plug
+                state: "off"
+              - condition: numeric_state
+                entity_id: sensor.kitchen_ecoflow_battery_level
+                below: sensor.ecoflow_kitchen_minimum_backup_reserve_low_threshold
+            then:
+              - parallel:
+                  - action: script.send_direct_notification
+                    data:
+                      title: EcoFlow
+                      message: >-
+                        Kitchen battery ({{ states('sensor.kitchen_ecoflow_battery_level') }}%) is below minimum
+                        ({{ states('sensor.ecoflow_kitchen_minimum_backup_reserve_low_threshold') }}%) after Home Assistant
+                        started and the plug is off. Turning on.
+                      people:
+                        entity_id:
+                          - person.danny
+                  - action: switch.turn_on
+                    target:
+                      entity_id: switch.ecoflow_kitchen_plug
+          - if:
+              - condition: state
+                entity_id: switch.ecoflow_office_plug
+                state: "off"
+              - condition: numeric_state
+                entity_id: sensor.office_ecoflow_battery_level
+                below: sensor.ecoflow_office_minimum_backup_reserve_low_threshold
+            then:
+              - parallel:
+                  - action: script.send_direct_notification
+                    data:
+                      title: EcoFlow
+                      message: >-
+                        Office battery ({{ states('sensor.office_ecoflow_battery_level') }}%) is below minimum
+                        ({{ states('sensor.ecoflow_office_minimum_backup_reserve_low_threshold') }}%) after Home Assistant
+                        started and the plug is off. Turning on.
+                      people:
+                        entity_id:
+                          - person.danny
+                  - action: switch.turn_on
+                    target:
+                      entity_id: switch.ecoflow_office_plug
     mode: single
   - id: "1714563193661"
     alias: "EcoFlow: Battery Ultra Low And Plug Is Off"

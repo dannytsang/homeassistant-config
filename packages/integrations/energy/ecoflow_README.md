@@ -6,7 +6,7 @@ The EcoFlow package manages two EcoFlow units, one in the kitchen and one in the
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `ecoflow.yaml` | EcoFlow battery and plug automation | 11 automations, 10 scripts, 4 template sensors |
+| `ecoflow.yaml` | EcoFlow battery and plug automation | 12 automations, 10 scripts, 4 template sensors |
 
 ## Quick Summary
 
@@ -48,8 +48,9 @@ flowchart TB
 | `EcoFlow: Battery Low And Plug Is Off` | Kitchen or office battery below its low threshold | Turns the relevant plug on; kitchen also sets 200 W charge rate and minimum backup reserve. |
 | `EcoFlow: Kitchen Plug Offline` | Kitchen battery below low threshold while plug is unavailable/unknown | Notifies Danny that the kitchen plug is offline. |
 | `EcoFlow: Office Plug Offline` | Office battery below low threshold while plug is unavailable/unknown | Notifies Danny that the office plug is offline. |
-| `Ecoflow: Kitchen Battery Low And Switch Comes Online` | Kitchen plug returns from unavailable to off | Notifies Danny and turns the plug on if battery is still low. |
-| `Ecoflow: Office Battery Low And Switch Comes Online` | Office plug returns from unavailable to off | Notifies Danny and turns the plug on if battery is still low. |
+| `Ecoflow: Kitchen Battery Low And Switch Comes Online` | Kitchen plug returns from unavailable or unknown to off | Notifies Danny and turns the plug on if battery is still low. |
+| `Ecoflow: Office Battery Low And Switch Comes Online` | Office plug returns from unavailable or unknown to off | Notifies Danny and turns the plug on if battery is still low. |
+| `EcoFlow: Check Low Battery After Startup` | 2 minutes after Home Assistant starts | Notifies Danny and turns on any plug that is off while its battery is below the low threshold. |
 | `EcoFlow: Battery Ultra Low And Plug Is Off` | Kitchen battery below 6% while plug is off | Sends an urgent notification to Danny and Terina. |
 | `Ecoflow: Goes Offline` | Kitchen main battery level unknown/unavailable for 30 minutes | If kitchen plug is off, logs and turns the fridge/freezer plug on. |
 | `Ecoflow: No Power Drawn By Device` | Kitchen 12-hour power below 9.9 while home mode is Holiday | Notifies Danny to check the kitchen EcoFlow. |

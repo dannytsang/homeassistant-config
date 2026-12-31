@@ -28,7 +28,7 @@ Each package's README is its implementation guide. The source YAML is linked bes
 
 | Category | YAML files | Current package contents | Documentation |
 |----------|------------|--------------------------|---------------|
-| **Energy** | 8 | 34 automations, 27 scripts, 12 sensors, 16 template blocks, 4 groups, 1 conversation block, 13 intent scripts | [README](energy/README.md) |
+| **Energy** | 8 | 35 automations, 27 scripts, 12 sensors, 16 template blocks, 4 groups, 1 conversation block, 13 intent scripts | [README](energy/README.md) |
 | **HVAC** | 3 | 16 automations, 12 scripts, 16 sensors, 7 template blocks, 1 schedule, 1 input number, 1 utility meter | [README](hvac/README.md) |
 | **Messaging** | 6 | 4 automations, 20 scripts, 2 notify services | [README](messaging/README.md) |
 | **Transport** | 2 | 2 automations, 2 scripts, 4 template blocks, 122 MQTT entries | [README](transport/README.md) |
@@ -39,7 +39,7 @@ Each package's README is its implementation guide. The source YAML is linked bes
 | Package | Current package contents | Document |
 |---------|--------------------------|----------|
 | [energy.yaml](energy/energy.yaml) | 12 automations, 9 scripts, 4 groups, 4 template blocks | [README](energy/energy_README.md) |
-| [ecoflow.yaml](energy/ecoflow.yaml) | 11 automations, 10 scripts, 4 template blocks | [README](energy/ecoflow_README.md) |
+| [ecoflow.yaml](energy/ecoflow.yaml) | 12 automations, 10 scripts, 4 template blocks | [README](energy/ecoflow_README.md) |
 | [energy_conversations.yaml](energy/energy_conversations.yaml) | 1 conversation block, 13 intent scripts | [README](energy/README.md) |
 | [octopus_energy.yaml](energy/octopus_energy.yaml) | 1 automation | [README](energy/octopus_energy_README.md) |
 | [predbat.yaml](energy/predbat.yaml) | 2 automations | [README](energy/predbat_README.md) |
