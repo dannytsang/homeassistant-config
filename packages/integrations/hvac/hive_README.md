@@ -50,7 +50,7 @@ flowchart TB
 |------------|----|---------|--------|
 | `HVAC: Heating Mode Changed To Automatic` | `1666470473973` | `climate.hive_climate` becomes `auto` | Sends Danny a direct warning if central-heating automations are enabled. |
 | `HVAC: Set Heating Temperature` | `1666470473974` | `sensor.central_heating_wanted_temperature` changes, a boost ends, automations are enabled, the thermostat changes, or every 5 minutes | Calls `script.check_and_run_central_heating`. Logs a change made by hand. |
-| `HVAC: Clear Stay On` | `1798718400000` | The chosen time, or 06:00 | Turns off `input_boolean.central_heating_stay_on`. |
+| `HVAC: Clear Stay On` | `1798718400000` | The chosen time, or 06:00 if a time before then was missed | Turns off `input_boolean.central_heating_stay_on`. |
 | `HVAC: Unavailable` | `1740955286496` | `climate.hive_climate` unavailable for 1 hour | Notifies Danny and Terina. |
 | `HVAC: Hot Water Mode Changed` | `1666470473972` | `select.hive_water_mode` turns `on` | Logs the mode; in `Holiday` mode, notifies Danny and turns hot water off. |
 | `Central Heating: Turn On Hot Water` | `1662589192400` | `schedule.hot_water` on | Turns hot water on unless disabled, already on, holiday mode, or Eddi cycle energy is above cutoff. |
@@ -66,7 +66,7 @@ flowchart TB
 | `script.set_central_heating_to_away_mode` | Turns off the heating schedule and sets Hive to heat at 7 C. |
 | `script.set_central_heating_to_home_mode` | Runs the central-heating schedule check if Hive is not already heating. |
 | `script.set_central_heating_to_off` | Sets Hive to heat at 7 C and logs schedule turn-off. |
-| `script.check_and_run_central_heating` | Sends the wanted temperature to Hive unless it is already set, was changed by hand, or the heating is being boosted. Skipped while the conservatory door is open. |
+| `script.check_and_run_central_heating` | Sends the wanted temperature to Hive unless it is already set, was changed by hand, or the heating is being boosted. The boiler safety lockout overrides both. Skipped while the conservatory door is open. |
 | `script.hvac_turn_off_heater_schedule` | Logs that the heater schedule is being turned off. |
 | `script.check_and_run_hot_water` | Calls hot-water on or off script depending on `schedule.hot_water`. |
 | `script.set_hot_water_to_off` | Sets `select.hive_water_mode` to `off`, or notifies if Hive water mode is unavailable. |

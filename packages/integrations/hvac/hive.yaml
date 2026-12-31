@@ -102,10 +102,16 @@ automation:
         at: input_datetime.central_heating_stay_on_until
       - trigger: time
         at: "06:00:00"
+        id: fallback
     conditions:
       - condition: state
         entity_id: input_boolean.central_heating_stay_on
         state: "on"
+      - alias: The 06:00 fallback leaves a later morning time alone
+        condition: template
+        value_template: >-
+          {{ trigger.id != 'fallback'
+          or not '06:00:00' < states('input_datetime.central_heating_stay_on_until') < '12:00:00' }}
     actions:
       - action: input_boolean.turn_off
         target:
@@ -720,8 +726,9 @@ script:
             conditions:
               - condition: template
                 value_template: >-
-                  {{ is_state('binary_sensor.hive_heating_boost', 'on')
-                  or is_state_attr('climate.hive_climate', 'preset_mode', 'boost') }}
+                  {{ not is_state('input_boolean.boiler_safety_lockout', 'on')
+                  and (is_state('binary_sensor.hive_heating_boost', 'on')
+                  or is_state_attr('climate.hive_climate', 'preset_mode', 'boost')) }}
             sequence: []
           - alias: Thermostat has the wanted temperature
             conditions:
