@@ -99,7 +99,7 @@ Power-user note: this YAML does not include fridge temperature or leak automatio
 | Behavior | Detail |
 |----------|--------|
 | Template state | `on` when current consumption is above 9W; otherwise `off`. |
-| Template triggers | Power above 2.4W for 45 seconds, power below 2.5W for 1 minute 45 seconds, and Home Assistant start. |
+| Template triggers | Power above 9W, power below 2.5W for 1 minute 45 seconds, and Home Assistant start. |
 | Start automation | Logs when the binary sensor turns `on`. |
 | Finish automation | Calls `script.washing_complete_notification` when the binary sensor changes from `on` to `off`. |
 
