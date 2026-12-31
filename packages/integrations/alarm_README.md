@@ -70,7 +70,7 @@ flowchart TD
 
 | Automation | Trigger | Conditions | Result |
 |------------|---------|------------|--------|
-| `Alarm: Disarmed` | Alarm panel changes to `disarmed` | Alarm automations enabled | Logs disarm, logs a debug indoor-camera message, and runs `script.set_central_heating_to_home_mode`. |
+| `Alarm: Disarmed` | Alarm panel changes to `disarmed`, not from `unknown` or `unavailable` | Alarm automations enabled | Logs disarm, logs a debug indoor-camera message, and runs `script.set_central_heating_to_home_mode`. |
 | `Alarm: Arm Overnight Home Mode` | Schedule turns on; 00:00; every 30 minutes during hours 0 and 1; 01:00; 02:00 | Alarm is disarmed or front door is not locked; alarm automations enabled | Notifies if openings are present, otherwise calls `script.arm_alarm_overnight`; then calls `script.lock_front_door`. |
 | `Alarm: Arm Overnight Home Mode Final Check` | 02:05 | Alarm disarmed; alarm automations enabled | Warns if openings remain. If openings are closed, selected Danny/Terina presence branches notify, arm home mode, and lock the front door. |
 | `Alarm: Arm Overnight When Doors And Windows Shut` | Alarmed doors/windows change from `on` to `off` for 30 seconds | Adult people home; alarm disarmed; openings closed; schedule active; alarm automations enabled | Calls `script.arm_alarm_overnight` with a closed-openings message. |
