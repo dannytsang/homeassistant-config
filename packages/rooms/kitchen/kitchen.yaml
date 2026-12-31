@@ -317,6 +317,47 @@ automation:
 
         default: []
     mode: single
+  - id: "1798675200002"
+    alias: "Kitchen: Start Light Timer After Startup"
+    description: "A restart clears running light timers. Starts one if the lights were left on with no motion"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions: []
+    actions:
+      - alias: Give the lights and motion sensors time to report
+        delay:
+          minutes: 2
+      - condition: state
+        entity_id: input_boolean.enable_kitchen_motion_triggers
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.kitchen_area_motion
+        state: "off"
+      - or:
+          - condition: state
+            entity_id: light.kitchen_table_white
+            state: "on"
+          - condition: state
+            entity_id: light.kitchen_cooker_white
+            state: "on"
+      - condition: state
+        entity_id:
+          - timer.kitchen_cooker_light_dim
+          - timer.kitchen_cooker_light_off
+        state: "idle"
+      - parallel:
+          - action: script.send_to_home_log
+            data:
+              message: "🚷 No motion after Home Assistant started. Starting 💡 light ⏳timer."
+              title: "🧑‍🍳 Kitchen"
+              log_level: "Debug"
+          - action: timer.start
+            target:
+              entity_id: timer.kitchen_cooker_light_dim
+            data:
+              duration: "00:05:00"
+    mode: single
   - id: "1606294735952"
     alias: "Kitchen: Turn Off Lights In The Morning"
     description: ""

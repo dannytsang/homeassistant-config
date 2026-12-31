@@ -8,7 +8,7 @@ This documentation covers all YAML files in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `conservatory.yaml` | Main room behavior | 9 automations, 2 scenes, 1 script, 1 sensor |
+| `conservatory.yaml` | Main room behavior | 10 automations, 2 scenes, 1 script, 1 sensor |
 | `airer.yaml` | Clothes airer behavior | 2 automations, 1 script |
 | `octoprint.yaml` | 3D printer behavior | 7 automations, 3 scenes, 3 scripts |
 
@@ -85,7 +85,7 @@ The main package is organized by behavior:
 
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
-| Motion lighting | 3 automations, 2 scenes | Turns the main light on when motion is detected and it is dark, then turns it off after a one-minute no-motion timer. |
+| Motion lighting | 4 automations, 2 scenes | Turns the main light on when motion is detected and it is dark, then turns it off after a one-minute no-motion timer. The timer starts again after a Home Assistant restart. |
 | Door and heating | 2 automations | Sets central heating to 7 C when the conservatory door has been open for 2 minutes, reapplies the schedule when it closes, and warns about the shed door or back gate. |
 | Motion sensor recovery | 3 automations | Starts a 30-minute recovery timer when the PIR goes unavailable, can cancel it when the sensor returns, and power-cycles the sensor plug when the timer finishes. |
 | Cold temperature | 1 automation | Boosts `climate.hive_climate` when `sensor.conservatory_area_mean_temperature` drops below 3 C. |
@@ -324,6 +324,7 @@ flowchart LR
 | `1610234394136` | Conservatory: Motion Detected And It's Dark | `conservatory.yaml` |
 | `1610234794461` | Conservatory: No Motion Detected | `conservatory.yaml` |
 | `1610238960657` | Conservatory: No Motion Turn Lights Off | `conservatory.yaml` |
+| `1798675200004` | Conservatory: Start Light Timer After Startup | `conservatory.yaml` |
 | `1628985027639` | Conservatory: Door Open | `conservatory.yaml` |
 | `1628985156167` | Conservatory: Door Closed | `conservatory.yaml` |
 | `1769277054491` | Conservatory: Motion Sensor Goes Offline | `conservatory.yaml` |

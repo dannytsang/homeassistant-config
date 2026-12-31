@@ -274,6 +274,47 @@ automation:
                       transition: 1
             default: []
     mode: single
+  - id: "1798675200003"
+    alias: "Living Room: Start Light Timer After Startup"
+    description: "A restart clears running light timers. Starts one if the lights were left on with no motion"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions: []
+    actions:
+      - alias: Give the lights and motion sensors time to report
+        delay:
+          minutes: 2
+      - condition: state
+        entity_id: input_boolean.enable_living_room_motion_triggers
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.living_room_area_motion
+        state: "off"
+      - or:
+          - condition: state
+            entity_id: light.living_room_lamps
+            state: "on"
+          - condition: state
+            entity_id: light.lounge_ceiling
+            state: "on"
+      - condition: state
+        entity_id:
+          - timer.living_room_lamps_dim
+          - timer.living_room_lamps_off
+        state: "idle"
+      - parallel:
+          - action: script.send_to_home_log
+            data:
+              message: "🚷 No motion after Home Assistant started. Starting 💡 light ⏳timer."
+              title: "🛋️ Living Room"
+              log_level: "Debug"
+          - action: timer.start
+            target:
+              entity_id: timer.living_room_lamps_dim
+            data:
+              duration: "00:02:00"
+    mode: single
   - id: "1714512650107"
     alias: "Living Room: Lamps On And No Motion"
     description: "DEPRECATED. Caters for when lights are on and Home Assistant was restarted"
