@@ -51,6 +51,27 @@ Comprehensive startup check running the following **in parallel**:
 
 ---
 
+### `Home Assistant: Check Offline Devices After Startup`
+
+| Property | Value |
+|---|---|
+| ID | `1798675200007` |
+| Trigger | `homeassistant` event: `start` |
+| Mode | Single |
+
+The offline automations below wait for a device to change to unavailable, so they miss one that never comes back after a restart. This runs the matching automation, with its own conditions, if the device has been offline since startup.
+
+| Device | Offline for | Runs |
+|---|---|---|
+| Zigbee coordinator (`unavailable`, `unknown`, or `off`) | 1 minute | `Zigbee Coordinator Unavailable` |
+| Fridge freezer plug | 2 minutes | `Kitchen: Fridge Freezer Plug Turned Off` |
+| Nuki lock | 5 minutes | `Nuki: Unavailable` |
+| Lockbox | 5 minutes | `Front Garden: Lockbox Sensor Disconnected` |
+| Kitchen EcoFlow (`unavailable` or `unknown`) | 30 minutes | `Ecoflow: Goes Offline` |
+| Hive heating | 60 minutes | `HVAC: Unavailable` |
+
+---
+
 ### `Home Assistant: Update Available`
 
 | Property | Value |
