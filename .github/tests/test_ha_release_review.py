@@ -391,11 +391,16 @@ class HouseholdImpact(unittest.TestCase):
             config = r.inventory(SHA)
         packet, chunks = r.analyse(api, raw, provider, SHA, MONTH if notes else PATCH, config)
         _, body = r.render(packet, SHA, config, chunks)
-        provider.assert_called_once()
-        for text in (body, json.dumps(provider.call_args.args[0])):
+        if notes:
+            provider.assert_called_once()
+            offered = json.dumps(provider.call_args.args[0])
+        else:
+            provider.assert_not_called()
+            offered = json.dumps(r.review_offer(config, chunks, PATCH).payload)
+        for text in (body, offered):
             self.assertNotIn('PRIVATE_TOPIC', text)
             self.assertNotIn('PRIVATE_URL', text)
-        self.assertNotIn('packages/integrations/demo.yaml', json.dumps(provider.call_args.args[0]))
+        self.assertNotIn('packages/integrations/demo.yaml', offered)
         return body
 
     def test_patch_links_receiving_and_publishing_to_different_consequences(self):
@@ -539,7 +544,8 @@ class UpgradeBrief(unittest.TestCase):
         later = '## 2026.12.10 - December 21\n- LATER MQTT removal ([#900003]).\n'
         provider = Mock(side_effect=gemini_sample)
         packet, chunks = analyse(PATCH, provider, lambda p: source(p) + later)
-        text = provider.call_args.args[0]['contents'][0]['parts'][0]['text']
+        provider.assert_not_called()
+        text = json.dumps(r.review_offer(CONF, chunks, PATCH).payload)
         self.assertIn('Repair MQTT discovery reconnect', text)
         self.assertNotIn('empty payload', text)
         self.assertNotIn('LATER', text)
@@ -572,9 +578,8 @@ class UpgradeBrief(unittest.TestCase):
                 with patch.object(r, 'candidate_matches', side_effect=AssertionError('monthly parser consulted')):
                     packet, chunks = r.analyse(api, source, provider, SHA, PATCH, config)
                     _, body = r.render(packet, SHA, config, chunks)
-                provider.assert_called_once()
-                payload = provider.call_args.args[0]
-                offered = json.loads(payload['contents'][0]['parts'][0]['text'])
+                provider.assert_not_called()
+                offered = r.review_offer(config, chunks, PATCH).payload
                 self.assertEqual(offered['evidence'], [])
                 scope = offered['manual_patch_review']
                 self.assertEqual((scope['version'], scope['first'], scope['last']), (PATCH, 1, 5))
@@ -636,7 +641,7 @@ class UpgradeBrief(unittest.TestCase):
                 generate = Mock(side_effect=provider)
                 packet, chunks = r.analyse(api, source, generate, SHA, PATCH, config)
                 report = r.render(packet, SHA, config, chunks)[1]
-                generate.assert_called_once()
+                self.assertEqual(generate.call_count, int(permitted))
                 self.assertIn('Repair MQTT discovery reconnect', report)
                 self.assertIn('/releases/tag/2026.12.1)', report)
                 self.assertEqual(any('after' in o['allowed'] for o in offers), permitted)
@@ -678,8 +683,8 @@ class UpgradeBrief(unittest.TestCase):
         inventory = inventory or r.Inventory(['mqtt'])
         generate = Mock(side_effect=lambda payload: bound_reply(payload, []))
         packet, chunks = r.analyse(api, source, generate, SHA, PATCH, inventory)
-        generate.assert_called_once()
-        offer = json.loads(generate.call_args.args[0]['contents'][0]['parts'][0]['text'])
+        generate.assert_not_called()
+        offer = r.review_offer(inventory, chunks, PATCH).payload
         self.assertEqual(offer['evidence'], [])
         scope = offer['manual_patch_review']
         self.assertEqual((scope['first'], scope['last']), (1, len(notes.splitlines())))
@@ -1196,7 +1201,7 @@ class UpgradeBrief(unittest.TestCase):
                     packet, _ = r.analyse(source_api, source, r.gemini('fixture-key'), SHA, tag, CONF)
                     self.assertFalse(api.writes)
                     number = r.publish(source_api, packet, SHA, CONF, raw=source)
-                opener.assert_called_once()
+                self.assertEqual(opener.call_count, int(tag == MONTH))
                 self.assertEqual(api.writes[0][:2], (f'{ISSUES}/{83 if tag == MONTH else 84}', 'PATCH'))
                 self.assertEqual(len(api.writes), 1)
                 self.assertEqual(api.rows[number]['state'], 'closed')
@@ -1401,14 +1406,10 @@ script sample:
                     data = public_api(path)
                     return {**data, 'body': text} if path.endswith('/' + PATCH) else data
 
-                seen = []
-                def provider(payload):
-                    offer = json.loads(payload['contents'][0]['parts'][0]['text'])
-                    seen.append(offer)
-                    return selected_reply(payload, [dismiss_if_allowed(row) for row in offer['evidence']])
-
+                provider = Mock()
                 packet, chunks = r.analyse(api, source, provider, SHA, PATCH, config)
-                offer, = seen
+                provider.assert_not_called()
+                offer = r.review_offer(config, chunks, PATCH).payload
                 report = r.render(packet, SHA, config, chunks)[1]
                 self.assertIn('Manual review — unresolved patch applicability', report)
                 self.assertIn('/releases/tag/' + PATCH, report)
@@ -1423,7 +1424,7 @@ script sample:
                 self.assertEqual(len(offer['evidence']), 1, 'Complete action condition and literal call disappeared')
                 item, = offer['evidence']
                 self.assertEqual(item['lines'], text.splitlines())
-                self.assertEqual(item['fields_to_check'], fields)
+                self.assertEqual(list(item['fields_to_check']), fields)
                 self.assertEqual(item['allowed'], ['unknown'])
                 self.assertNotIn('owntracks', json.dumps(offer))
                 before = report.split('### Check before upgrading', 1)[1].split('\n### ', 1)[0]
@@ -2223,13 +2224,15 @@ script sample:
 
     def test_feature_excerpt_cannot_cite_only_heading_or_another_feature(self):
         chunks = [('notes', 1, 3, '## Energy dashboard\nMQTT discovery now reconnects.\nThe Energy dashboard adds a comparison view.')]
-        generate = Mock(side_effect=lambda payload: selected_reply(payload, [[1, 'unknown']]))
+        generate = Mock()
         self.assertEqual(r.model_findings(generate, r.Inventory([]), chunks), [[1, 'unknown', 1, 2]])
-        self.assertEqual(prompt(generate.call_args.args[0])[0]['allowed'], ['unknown'])
+        generate.assert_not_called()
+        offer = r.review_offer(r.Inventory([]), chunks, None)
+        self.assertEqual(offer.payload['evidence'][0]['allowed'], ['unknown'])
         self.assertEqual(r.candidate_evidence(r.Inventory([]), chunks)[0][1:3], (2, 3))
         for ref in (1, 2, 3):
             with self.assertRaisesRegex(r.Closed, 'row shape'):
-                r.model_findings(lambda payload: bound_reply(payload, [[1, 1, ref]]), r.Inventory([]), chunks)
+                r.validate_findings([[1, 1, ref]], offer.choices, wire=True)
 
 
 class ChangeUnitLedger(unittest.TestCase):
@@ -2554,6 +2557,19 @@ class CLIAndTransport(unittest.TestCase):
                 model.assert_not_called()
             self.assertEqual(len(writer.writes), 1)
 
+    def test_patch_without_choices_publishes_while_gemini_is_unavailable(self):
+        with patch.object(r, 'wire', side_effect=AssertionError('provider contacted')):
+            packet, chunks = analyse(PATCH, r.gemini('unusable-key'))
+        self.assertEqual(packet['findings'], [])
+        writer = IssueAPI()
+        r.publish(writer, packet, SHA, CONF, raw=source)
+        self.assertEqual(len(writer.writes), 1)
+        body = r.render(packet, SHA, CONF, chunks)[1]
+        self.assertIn('Gemini was not used for this review', body)
+        self.assertNotIn('Gemini triaged', body)
+        packet, chunks = analyse()
+        self.assertIn('Gemini triaged', r.render(packet, SHA, CONF, chunks)[1])
+
     def test_source_format_and_partial_http_fail_before_provider(self):
         incomplete = [NOTES.split('{% details')[0], NOTES.replace('{% enddetails %}', ''), 'placeholder']
         for notes in incomplete:
@@ -2592,8 +2608,12 @@ class CLIAndTransport(unittest.TestCase):
         marker = 'PRIVATE_PROVIDER_RESPONSE'
         for code, detail, extra, suffix in ((400, 'INVALID_ARGUMENT', 0, ' (INVALID_ARGUMENT)'),
                                           (400, 'FAILED_PRECONDITION', 0, ' (FAILED_PRECONDITION)'),
+                                          (400, 'API_KEY_INVALID', 0, ' (API_KEY_INVALID)'),
                                           (400, 'INVALID_ARGUMENT', 1, ''), (400, marker, 0, ''), (429, marker, 0, '')):
-            raw = json.dumps({'error': {'code': code, 'status': detail, 'message': marker}}).encode()
+            error = {'code': code, 'status': detail, 'message': marker, 'details': [marker, {'reason': marker}]}
+            if detail == 'API_KEY_INVALID':  # Google reports a rejected or expired key as INVALID_ARGUMENT.
+                error.update(status='INVALID_ARGUMENT', details=[{'reason': detail, 'domain': 'googleapis.com'}])
+            raw = json.dumps({'error': error}).encode()
             response = http_response(f'Content-Length: {len(raw) + extra}'.encode(), raw, f'{code} Error'.encode())
             def reject(request, **kwargs):
                 urllib.request.HTTPDefaultErrorHandler().http_error_default(request, response, code, marker, response.headers)
