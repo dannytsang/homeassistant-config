@@ -182,6 +182,10 @@ def gemini_bad_request_suffix(error):
         detail = envelope.get('error') if isinstance(envelope, dict) else None
         if isinstance(detail, dict) and type(detail.get('code')) is int and detail['code'] == 400:
             status = detail.get('status')
+            reasons = detail.get('details')
+            if isinstance(reasons, list) and any(isinstance(row, dict) and row.get('reason') == 'API_KEY_INVALID'
+                                                 for row in reasons):
+                return ' (API_KEY_INVALID)'
             if status == 'INVALID_ARGUMENT':
                 return ' (INVALID_ARGUMENT)'
             if status == 'FAILED_PRECONDITION':
@@ -1683,7 +1687,16 @@ def model_findings(generate, config, chunks, version=None):
     return request_findings(generate, review_offer(config, chunks, version))
 
 
+def needs_model(offer: ReviewOffer):
+    # With no candidate, or one permitted disposition each, there is nothing to triage.
+    return any(len(options) > 1 for options in offer.choices)
+
+
 def request_findings(generate, offer: ReviewOffer):
+    if not needs_model(offer):
+        rows = [[ref, label, *span] for ref, options in enumerate(offer.choices, 1)
+                for label, span in options.items()]
+        return validate_findings(rows, offer.choices)
     schema = {
         'type': 'object', 'required': ['offer_id', 'findings'], 'additionalProperties': False,
         'properties': {
@@ -2145,8 +2158,10 @@ def render(packet, sha, config, chunks):
     else:
         provenance.append('- No successful, dated stable CI check was verified for this config SHA.')
     provenance.extend(['', '## Review scope', '',
-                  'Gemini triaged a bounded set of public release passages against allowlisted hints. '
-                  'This is not an exhaustive compatibility review or upgrade approval. Read the complete official notes.'])
+                  ('Gemini triaged a bounded set of public release passages against allowlisted hints. '
+                   if needs_model(offer) else
+                   'No release passage needed model triage, so Gemini was not used for this review. ')
+                  + 'This is not an exhaustive compatibility review or upgrade approval. Read the complete official notes.'])
     if patch:
         provenance.append(f'Monthly sources are context only. Findings cite the [exact patch notes]({release_link}).')
     else:
