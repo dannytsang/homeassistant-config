@@ -10,7 +10,7 @@ This documentation covers all YAML files in this folder:
 |------|---------|----------|
 | `hive.yaml` | Central heating and Hive hot-water control | 10 automations, 8 scripts, 2 schedules, 3 helpers, 4 template entities, 12 history-stat sensors |
 | `eddi.yaml` | MyEnergi Eddi hot-water diversion and boost control | 4 automations, 4 scripts, 1 input number, 1 utility meter |
-| `hvac.yaml` | TRV synchronisation, radiator alerts, and boiler delta sensors | 2 automations, 30 sensors |
+| `hvac.yaml` | TRV synchronisation, radiator alerts, and boiler delta sensors | 3 automations, 30 sensors |
 
 ## Quick Summary
 
@@ -73,6 +73,7 @@ This file is the TRV and radiator-monitoring layer.
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
 | TRV sync | 1 automation | Copies `sensor.thermostat_target_temperature` to six TRVs. |
+| Radiator manual mode | 1 automation | Keeps lived in rooms' TRVs on `manual` and sets a target to 22°C when it falls below 20°C. Never lowers a target. |
 | Radiator alerting | 1 automation | Alerts when bedroom, Leo's room, living room, or office stays below minimum target for 30 minutes while the boiler is not heating. |
 | Boiler delta sensors | 4 statistics sensors | Tracks boiler flow temperature delta over 24 hours and 30 days. |
 | Radiator template sensors | 26 template sensors | Current, target, thermostat, and minimum-target temperature sensors. |
