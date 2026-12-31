@@ -9,7 +9,7 @@ This documentation covers all YAML files in this folder:
 | File | Purpose | Contents |
 |------|---------|----------|
 | `energy.yaml` | Core energy notifications, solar forecast helpers, grid sensors, and schedule groups | 12 automations, 4 groups, 9 scripts, 4 template sensors |
-| `ecoflow.yaml` | Kitchen and office EcoFlow backup battery management | 11 automations, 10 scripts, 4 template sensors |
+| `ecoflow.yaml` | Kitchen and office EcoFlow backup battery management | 12 automations, 10 scripts, 4 template sensors |
 | `energy_conversations.yaml` | Voice/conversation responses for energy questions | 13 intents, 13 intent scripts |
 | `octopus_energy.yaml` | Rate-change coordinator | 1 automation |
 | `predbat.yaml` | Predbat plan notification and mode-mismatch alerting | 2 automations |
