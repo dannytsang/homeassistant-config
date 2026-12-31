@@ -59,16 +59,19 @@ Comprehensive startup check running the following **in parallel**:
 | Trigger | `homeassistant` event: `start` |
 | Mode | Single |
 
-The offline automations below wait for a device to change to unavailable, so they miss one that never comes back after a restart. This runs the matching automation, with its own conditions, if the device has been offline since startup.
+The offline automations below wait for a device to change to unavailable, so they miss one that never comes back after a restart. If the device has been offline since startup, this does what the table says.
 
-| Device | Offline for | Runs |
+One message lists everything still offline after 5 minutes. It goes to Danny, and to Terina too if Ring is listed. A device is left out if its own offline automation is turned off.
+
+| Device | Offline for | Action |
 |---|---|---|
-| Zigbee coordinator (`unavailable`, `unknown`, or `off`) | 1 minute | `Zigbee Coordinator Unavailable` |
-| Fridge freezer plug | 2 minutes | `Kitchen: Fridge Freezer Plug Turned Off` |
-| Nuki lock | 5 minutes | `Nuki: Unavailable` |
-| Lockbox | 5 minutes | `Front Garden: Lockbox Sensor Disconnected` |
-| Kitchen EcoFlow (`unavailable` or `unknown`) | 30 minutes | `Ecoflow: Goes Offline` |
-| Hive heating | 60 minutes | `HVAC: Unavailable` |
+| Zigbee coordinator (`unavailable`, `unknown`, or `off`) | 5 minutes | Listed in the message |
+| Ring alarm (if `input_boolean.enable_alarm_automations` is on) | 5 minutes | Listed in the message |
+| Fridge freezer plug | 5 minutes | Listed in the message |
+| Nuki lock | 5 minutes | Runs `Nuki: Unavailable` |
+| Lockbox | 5 minutes | Listed in the message |
+| Kitchen EcoFlow (`unavailable` or `unknown`) | 30 minutes | Runs `Ecoflow: Goes Offline` |
+| Hive heating | 60 minutes | Runs `HVAC: Unavailable` |
 
 ---
 

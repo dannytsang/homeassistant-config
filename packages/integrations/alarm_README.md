@@ -77,7 +77,7 @@ flowchart TD
 | `Alarm: Armed` | Alarm panel changes to `armed_away` | Alarm automations enabled | Logs away-mode arming and camera text to the home log. |
 | `Alarm: Disconnected` | Alarm panel is `unavailable` for 1 minute | Alarm automations enabled | Sends Danny and Terina a direct notification. |
 | `Alarm: Disconnected For A Period Of Time` | Alarm panel is `unavailable` for 5 minutes | Alarm automations enabled | Logs, restarts add-on `fdb328a7_ring_mqtt`, waits for recovery, then logs success or failure. |
-| `Alarm: Disconnected After Startup` | 5 minutes after Home Assistant starts | Alarm panel has been `unavailable` throughout; each disconnected automation checks its own conditions | Runs `Alarm: Disconnected` and `Alarm: Disconnected For A Period Of Time`. |
+| `Alarm: Disconnected After Startup` | 5 minutes after Home Assistant starts | Alarm panel has been `unavailable` throughout; the automation it runs checks its own conditions | Runs `Alarm: Disconnected For A Period Of Time`. The message comes from `Home Assistant: Check Offline Devices After Startup`. |
 | `Alarm: Triggered` | Alarm panel changes to `triggered` | Alarm automations enabled | Sends direct notifications to Danny, Terina, and Leo; sends Danny and Terina a Yes/No actionable notification; posts a critical Home Assistant direct notification. |
 
 ## Scripts
