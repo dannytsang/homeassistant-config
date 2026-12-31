@@ -8,7 +8,7 @@ This documentation covers the YAML file in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `living_room.yaml` | Main living room behavior | 22 automations, 13 scenes, 6 scripts, 11 sensors, 1 template group |
+| `living_room.yaml` | Main living room behavior | 23 automations, 13 scenes, 6 scripts, 11 sensors, 1 template group |
 
 ## Quick Summary
 
@@ -65,7 +65,7 @@ flowchart LR
 
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
-| Motion lighting | 5 automations | Turns lights on, dims after 2 minutes no motion, turns off after another 5 minutes, and handles a lights-on/no-motion edge case. |
+| Motion lighting | 6 automations | Turns lights on, dims after 2 minutes no motion, turns off after another 5 minutes, starts the dim timer again after a Home Assistant restart, and handles a lights-on/no-motion edge case. |
 | Morning/server | 2 automations | Starts the morning routine and logs a server fan that has been running longer than 1 hour. |
 | Blinds | 9 automations | Morning/evening positions, direct-sun adjustments, outdoor-brightness glare control, and computer-off opening. |
 | Media/manual | 4 automations, 2 scripts | Restarts Harmony, reacts to TV power, turns off TV backlight, selects receiver inputs, and toggles ceiling lights. |

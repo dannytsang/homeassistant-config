@@ -103,6 +103,41 @@ automation:
               entity_id: scene.conservatory_turn_off_light
             data: {}
     mode: single
+  - id: "1798675200004"
+    alias: "Conservatory: Start Light Timer After Startup"
+    description: "A restart clears running light timers. Starts one if the lights were left on with no motion"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions: []
+    actions:
+      - alias: Give the lights and motion sensors time to report
+        delay:
+          minutes: 2
+      - condition: state
+        entity_id: input_boolean.enable_conservatory_motion_trigger
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.conservatory_area_motion
+        state: "off"
+      - condition: state
+        entity_id: light.conservatory
+        state: "on"
+      - condition: state
+        entity_id: timer.conservatory_lights_off
+        state: "idle"
+      - parallel:
+          - action: script.send_to_home_log
+            data:
+              message: "🚷 No motion after Home Assistant started. Starting 💡 light ⏳timer."
+              title: "Conservatory"
+              log_level: "Debug"
+          - action: timer.start
+            target:
+              entity_id: timer.conservatory_lights_off
+            data:
+              duration: "00:01:00"
+    mode: single
   # region Door
   - id: "1628985027639"
     alias: "Conservatory: Door Open"

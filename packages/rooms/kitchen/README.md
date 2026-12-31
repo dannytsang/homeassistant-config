@@ -8,7 +8,7 @@ This documentation covers both YAML files in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `kitchen.yaml` | Main kitchen behavior | 27 automations, 16 scenes, 6 scripts, 12 history sensors, 6 template sensor groups |
+| `kitchen.yaml` | Main kitchen behavior | 28 automations, 16 scenes, 6 scripts, 12 history sensors, 6 template sensor groups |
 | `meater.yaml` | MEATER probe logging | 2 automations |
 
 ## Quick Summary
@@ -81,7 +81,7 @@ flowchart LR
 
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
-| Lighting | 8 automations, 16 scenes, 4 scripts | Handles scheduled lighting, motion lighting, timers, physical switch toggles, and reusable light scripts. |
+| Lighting | 9 automations, 16 scenes, 4 scripts | Handles scheduled lighting, motion lighting, timers, physical switch toggles, and reusable light scripts. |
 | Appliance doors | 5 automations | Logs fridge/freezer doors, escalates long-open doors, and watches the EcoFlow fridge/freezer plug. |
 | Water softener | 2 automations | Warns when the salt distance stays above the low or no salt threshold for 2 hours. |
 | Oven | 3 automations, 1 script | Detects preheat, resets the preheat helper, and announces long-on events. |
@@ -134,6 +134,8 @@ flowchart TD
     Accent -->|Yes and any accent brightness below 100| AccentBright[scene.kitchen_accent_lights_on]
     Accent -->|No, any accent zone off| AccentDim[scene.kitchen_dim_accent_lights]
 ```
+
+If Home Assistant restarts while the lights are on, `Kitchen: Start Light Timer After Startup` starts the dim timer again after 2 minutes with no motion detected.
 
 No-motion handling is staged:
 

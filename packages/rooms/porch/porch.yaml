@@ -81,6 +81,49 @@ automation:
                 - light.porch_light_white
                 - light.porch_light_rgb
     mode: single
+  - id: "1798675200005"
+    alias: "Porch: Start Light Timer After Startup"
+    description: "A restart clears running light timers. Starts one if the lights were left on with no motion"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions: []
+    actions:
+      - alias: Give the lights and motion sensors time to report
+        delay:
+          minutes: 2
+      - condition: state
+        entity_id: input_boolean.enable_porch_motion_triggers
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.porch_motion_occupancy
+        state: "off"
+      # The light is used as a notification while the front door is open.
+      - condition: state
+        entity_id: binary_sensor.front_door
+        state: "off"
+      - or:
+          - condition: state
+            entity_id: light.porch_light_white
+            state: "on"
+          - condition: state
+            entity_id: light.porch_light_rgb
+            state: "on"
+      - condition: state
+        entity_id: timer.porch_light
+        state: "idle"
+      - parallel:
+          - action: script.send_to_home_log
+            data:
+              message: "🚷 No motion after Home Assistant started. Starting 💡 light ⏳timer."
+              title: "🚪 Porch"
+              log_level: "Debug"
+          - action: timer.start
+            target:
+              entity_id: timer.porch_light
+            data:
+              duration: "00:01:00"
+    mode: single
   # region Presence
   - id: "1636203020481"
     alias: "Porch: Some One Leaving"

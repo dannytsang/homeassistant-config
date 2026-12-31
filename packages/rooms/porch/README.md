@@ -8,7 +8,7 @@ This documentation covers the YAML file in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `porch.yaml` | Main porch behavior | 12 automations, 6 scenes, 5 scripts, 1 template sensor group |
+| `porch.yaml` | Main porch behavior | 13 automations, 6 scenes, 5 scripts, 1 template sensor group |
 
 ## Quick Summary
 
@@ -55,7 +55,7 @@ flowchart TB
 
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
-| Motion lighting | 2 automations | Consolidated motion on/off handling and timer-finished shutoff. |
+| Motion lighting | 3 automations | Consolidated motion on/off handling, timer-finished shutoff, and starting the timer again after a Home Assistant restart. |
 | Door handling | 7 automations, 2 scripts, 1 scene | Logs entry/exit clues, turns lights on if dark, manages a front-door counter, and handles visual notification lights. |
 | Light control | 2 automations, 4 porch scenes, 2 scripts | Manual switch, 5 minute safety shutoff, colored porch scenes, override flash, and lock-status stop helper. |
 | Heating | 1 automation | Warns if heating starts while the front door is open. |
