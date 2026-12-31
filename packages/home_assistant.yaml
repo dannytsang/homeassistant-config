@@ -70,6 +70,137 @@ automation:
                     - light.porch_light_rgb
                 data: {}
     mode: single
+  - id: "1798675200007"
+    alias: "Home Assistant: Check Offline Devices After Startup"
+    description: "The offline automations need a change to unavailable, so they miss a device that never comes back after a restart"
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions: []
+    actions:
+      # Each wait matches the device's own offline automation. A device that connects and then
+      # drops out is handled by that automation alone.
+      - parallel:
+          - alias: Zigbee coordinator
+            sequence:
+              - delay:
+                  minutes: 1
+              - if:
+                  - condition: state
+                    entity_id: binary_sensor.zigbee2mqtt_bridge_connection_state
+                    state:
+                      - "unavailable"
+                      - "unknown"
+                      - "off"
+                    for:
+                      minutes: 1
+                  - condition: state
+                    entity_id: automation.zigbee_coordinator_unavailable
+                    state: "on"
+                then:
+                  - action: automation.trigger
+                    target:
+                      entity_id: automation.zigbee_coordinator_unavailable
+                    data:
+                      skip_condition: false
+          - alias: Fridge freezer plug
+            sequence:
+              - delay:
+                  minutes: 2
+              - if:
+                  - condition: state
+                    entity_id: switch.ecoflow_kitchen_plug
+                    state: "unavailable"
+                    for:
+                      minutes: 2
+                  - condition: state
+                    entity_id: automation.kitchen_fridge_plug_turned_off_2
+                    state: "on"
+                then:
+                  - action: automation.trigger
+                    target:
+                      entity_id: automation.kitchen_fridge_plug_turned_off_2
+                    data:
+                      skip_condition: false
+          - alias: Nuki lock
+            sequence:
+              - delay:
+                  minutes: 5
+              - if:
+                  - condition: state
+                    entity_id: lock.front_door
+                    state: "unavailable"
+                    for:
+                      minutes: 5
+                  - condition: state
+                    entity_id: automation.nuki_unavailable
+                    state: "on"
+                then:
+                  - action: automation.trigger
+                    target:
+                      entity_id: automation.nuki_unavailable
+                    data:
+                      skip_condition: false
+          - alias: Lockbox
+            sequence:
+              - delay:
+                  minutes: 5
+              - if:
+                  - condition: state
+                    entity_id: binary_sensor.outdoor_lock_box_contact
+                    state: "unavailable"
+                    for:
+                      minutes: 5
+                  - condition: state
+                    entity_id: automation.front_garden_lockbox_sensor_disconnected
+                    state: "on"
+                then:
+                  - action: automation.trigger
+                    target:
+                      entity_id: automation.front_garden_lockbox_sensor_disconnected
+                    data:
+                      skip_condition: false
+          - alias: Kitchen EcoFlow
+            sequence:
+              - delay:
+                  minutes: 30
+              - if:
+                  - condition: state
+                    entity_id: sensor.kitchen_ecoflow_battery_level
+                    state:
+                      - "unavailable"
+                      - "unknown"
+                    for:
+                      minutes: 30
+                  - condition: state
+                    entity_id: automation.ecoflow_goes_offline
+                    state: "on"
+                then:
+                  - action: automation.trigger
+                    target:
+                      entity_id: automation.ecoflow_goes_offline
+                    data:
+                      skip_condition: false
+          - alias: Hive heating
+            sequence:
+              - delay:
+                  minutes: 60
+              - if:
+                  - condition: state
+                    entity_id: climate.hive_climate
+                    state: "unavailable"
+                    for:
+                      minutes: 60
+                  - condition: state
+                    entity_id: automation.hvac_unavailable
+                    state: "on"
+                then:
+                  - action: automation.trigger
+                    target:
+                      entity_id: automation.hvac_unavailable
+                    data:
+                      skip_condition: false
+    mode: single
   - id: "1664657264986"
     alias: "Home Assistant: Update Available"
     description: ""
