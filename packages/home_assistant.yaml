@@ -81,47 +81,51 @@ automation:
       # Each wait matches the device's own offline automation. A device that connects and then
       # drops out is handled by that automation alone.
       - parallel:
-          - alias: Zigbee coordinator
+          # One message for everything, as a single fault such as MQTT can take them all offline.
+          - alias: Tell Danny what is still offline
             sequence:
               - delay:
-                  minutes: 1
+                  minutes: 5
+              - variables:
+                  # Call the alarm "Ring". The word "alarm" in a message skips quiet hours.
+                  offline: >-
+                    {% set devices = [
+                      ('binary_sensor.zigbee2mqtt_bridge_connection_state', 'Zigbee', 'automation.zigbee_coordinator_unavailable', ['unavailable', 'unknown', 'off']),
+                      ('alarm_control_panel.house_alarm', 'Ring', 'automation.alarm_disconnected', ['unavailable']),
+                      ('switch.ecoflow_kitchen_plug', 'fridge freezer plug', 'automation.kitchen_fridge_plug_turned_off_2', ['unavailable']),
+                      ('binary_sensor.outdoor_lock_box_contact', 'lockbox sensor', 'automation.front_garden_lockbox_sensor_disconnected', ['unavailable'])
+                    ] %}
+                    {% set ns = namespace(names=[]) %}
+                    {% for entity, name, automation, offline_states in devices
+                      if states[entity] is not none
+                      and states(entity) in offline_states
+                      and now() - states[entity].last_changed >= timedelta(minutes=5)
+                      and is_state(automation, 'on')
+                      and (name != 'Ring' or is_state('input_boolean.enable_alarm_automations', 'on')) %}
+                      {% set ns.names = ns.names + [name] %}
+                    {% endfor %}
+                    {{ ns.names }}
               - if:
-                  - condition: state
-                    entity_id: binary_sensor.zigbee2mqtt_bridge_connection_state
-                    state:
-                      - "unavailable"
-                      - "unknown"
-                      - "off"
-                    for:
-                      minutes: 1
-                  - condition: state
-                    entity_id: automation.zigbee_coordinator_unavailable
-                    state: "on"
+                  - condition: template
+                    value_template: "{{ offline | length > 0 }}"
                 then:
-                  - action: automation.trigger
-                    target:
-                      entity_id: automation.zigbee_coordinator_unavailable
-                    data:
-                      skip_condition: false
-          - alias: Fridge freezer plug
-            sequence:
-              - delay:
-                  minutes: 2
-              - if:
-                  - condition: state
-                    entity_id: switch.ecoflow_kitchen_plug
-                    state: "unavailable"
-                    for:
-                      minutes: 2
-                  - condition: state
-                    entity_id: automation.kitchen_fridge_plug_turned_off_2
-                    state: "on"
-                then:
-                  - action: automation.trigger
-                    target:
-                      entity_id: automation.kitchen_fridge_plug_turned_off_2
-                    data:
-                      skip_condition: false
+                  - variables:
+                      offline_message: >-
+                        Still offline 5 minutes after restarting: {{ offline | join(', ') }}.
+                        {%- if 'Zigbee' in offline and 'Ring' in offline %} Zigbee and Ring both use MQTT, so check that first.{% endif %}
+                  - parallel:
+                      - action: script.send_to_home_log
+                        data:
+                          message: "{{ offline_message }}"
+                          title: "Home Assistant"
+                          log_level: "Debug"
+                      - action: script.send_direct_notification
+                        data:
+                          message: "{{ offline_message }}"
+                          title: "Home Assistant"
+                          people:
+                            entity_id: >-
+                              {{ ['person.danny', 'person.terina'] if 'Ring' in offline else ['person.danny'] }}
           - alias: Nuki lock
             sequence:
               - delay:
@@ -139,25 +143,6 @@ automation:
                   - action: automation.trigger
                     target:
                       entity_id: automation.nuki_unavailable
-                    data:
-                      skip_condition: false
-          - alias: Lockbox
-            sequence:
-              - delay:
-                  minutes: 5
-              - if:
-                  - condition: state
-                    entity_id: binary_sensor.outdoor_lock_box_contact
-                    state: "unavailable"
-                    for:
-                      minutes: 5
-                  - condition: state
-                    entity_id: automation.front_garden_lockbox_sensor_disconnected
-                    state: "on"
-                then:
-                  - action: automation.trigger
-                    target:
-                      entity_id: automation.front_garden_lockbox_sensor_disconnected
                     data:
                       skip_condition: false
           - alias: Kitchen EcoFlow

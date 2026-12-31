@@ -336,22 +336,13 @@ automation:
     actions:
       - delay:
           minutes: 5
-      # If the alarm connected and then dropped out, the automations below run by themselves.
+      # If the alarm connected and then dropped out, the automation below runs by itself.
       - condition: state
         entity_id: alarm_control_panel.house_alarm
         state: "unavailable"
         for:
           minutes: 5
-      - if:
-          - condition: state
-            entity_id: automation.alarm_disconnected
-            state: "on"
-        then:
-          - action: automation.trigger
-            target:
-              entity_id: automation.alarm_disconnected
-            data:
-              skip_condition: false
+      # Home Assistant: Check Offline Devices After Startup sends the message.
       # Alarm: Disconnected For A Period Of Time
       - if:
           - condition: state
