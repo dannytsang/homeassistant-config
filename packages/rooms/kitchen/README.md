@@ -161,7 +161,7 @@ Power-user note: the timer event automation listens for both cooker and table di
 
 | Appliance | Entities | Behavior |
 |-----------|----------|----------|
-| Fridge/freezer doors | `binary_sensor.kitchen_fridge_door_contact`, `binary_sensor.kitchen_freezer_door_contact` | Logs opens/closes. Long-open alerts notify directly and announce on Alexa. Fridge has 4, 30, 45, and 60 minute triggers; freezer has a 4 minute trigger. |
+| Fridge/freezer doors | `binary_sensor.kitchen_fridge_door_contact`, `binary_sensor.kitchen_freezer_door_contact` | Logs opens/closes. Long-open alerts notify directly and announce on Alexa. The count starts again after a Home Assistant restart. Fridge has 4, 30, 45, and 60 minute triggers; freezer has a 4 minute trigger. |
 | Fridge/freezer power | `switch.ecoflow_kitchen_plug` | If unavailable for 2 minutes, logs and notifies Danny. If off for 2 minutes while `input_boolean.enable_ecoflow_automations` is off, asks Danny whether to turn it back on. |
 | Water softener | `sensor.water_softener_salt_level_average` | Sends low-salt and no-salt direct notifications to Danny and Terina. |
 | Oven | `sensor.oven_channel_1_power`, `binary_sensor.oven_powered_on`, `input_boolean.oven_preheated` | Detects preheat below 100 W, notifies people at home, resets after 7 minutes off, and announces if preheated state remains on for 1 hour 30 minutes while the oven is powered. |
