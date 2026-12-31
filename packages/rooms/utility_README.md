@@ -85,8 +85,8 @@ sequenceDiagram
 |------------|---------|--------|
 | `Utility: Freezer Door Open` | Freezer door changes from `off` to `on` | Logs that the freezer door is open. |
 | `Utility: Freezer Door Closed` | Freezer door changes from `on` to `off` | Logs that the freezer door closed. |
-| `Utility: Freezer Open For A Long Period Of Time` | Freezer door remains open for 4, 30, 45, or 60 minutes | Sends a direct notification and Alexa announcement. |
-| `Utility: Fridge Open For A Long Period Of Time` | Fridge door remains open for 4, 30, 45, or 60 minutes | Sends a direct notification and Alexa announcement. |
+| `Utility: Freezer Open For A Long Period Of Time` | Freezer door remains open for 4, 30, 45, or 60 minutes. The count starts again after a Home Assistant restart | Sends a direct notification and Alexa announcement. |
+| `Utility: Fridge Open For A Long Period Of Time` | Fridge door remains open for 4, 30, 45, or 60 minutes. The count starts again after a Home Assistant restart | Sends a direct notification and Alexa announcement. |
 | `Utility: Freezer Plug Turned Off` | `switch.freezer` is off for 1 minute | Logs and sends Danny an actionable notification with Yes/No buttons. |
 | `Utility: Fridge Plug Turned Off` | `switch.utility_fridge` is off for 1 minute | Logs and sends Danny an actionable notification with Yes/No buttons. |
 
