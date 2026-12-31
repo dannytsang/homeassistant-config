@@ -99,7 +99,8 @@ The Ecowitt watchdog reboots the GW2000A smart plug when data looks stale.
 
 | Trigger | Result |
 |---------|--------|
-| `sensor.gw2000a_dewpoint` remains unchanged for 3 minutes | Log debug message and reboot `switch.gw2000a_plug`. |
+| Absolute pressure, dew point, outdoor temperature, and indoor temperature all remain unchanged for 20 minutes | Log debug message and reboot `switch.gw2000a_plug`. |
+| Dew point, outdoor temperature, humidity, and solar lux all remain unchanged for 4 hours | Log debug message and reboot `switch.gw2000a_plug`. |
 | `sensor.gw2000a_solar_lux` is `unavailable` for 1 minute | Log debug message and reboot `switch.gw2000a_plug`. |
 | `switch.gw2000a_plug` remains `off` for 5 minutes | Log debug message and turn the plug back on. |
 
@@ -112,7 +113,7 @@ The reboot sequence turns the plug off, waits 30 seconds, then turns it back on.
 | Blinds do not close on a hot day | `sensor.season`, forecast threshold, garden illuminance threshold, and the room blind scripts. |
 | Weather-warning notification has no link | `sensor.weather_warning` should carry a `url` attribute while a warning is active. |
 | Storm alerts are noisy | `sensor.bedroom_air_pressure_difference` history and threshold of `4`. |
-| Ecowitt keeps rebooting | Whether `sensor.gw2000a_dewpoint` is genuinely frozen or just updates less often than 3 minutes. |
+| Ecowitt keeps rebooting | The reason in the home log message, then whether those readings are genuinely frozen. |
 | Carbon sensors unavailable | `input_text.carbon_intensity_postcode` and API response shape. |
 
 ## Related Documentation

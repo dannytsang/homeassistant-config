@@ -6,24 +6,41 @@ automation:
     alias: "Ecowitt: Offline"
     description: ""
     triggers:
-      - trigger: state
-        entity_id:
-          - sensor.gw2000a_dewpoint
-        for:
-          minutes: 3
+      # A hung gateway repeats the same data. One reading can stay the same for hours in steady
+      # weather, but these do not all stay the same together.
+      - trigger: template
+        value_template: >-
+          {{ now() - (expand(
+               'sensor.gw2000a_absolute_pressure',
+               'sensor.gw2000a_dewpoint',
+               'sensor.gw2000a_outdoor_temperature',
+               'sensor.gw2000a_indoor_temperature'
+             ) | map(attribute='last_changed') | max) >= timedelta(minutes=20) }}
+        id: "all readings unchanged for 20 minutes"
+      # The outdoor unit can hang by itself. The longest normal spell seen is about 3 hours.
+      - trigger: template
+        value_template: >-
+          {{ now() - (expand(
+               'sensor.gw2000a_dewpoint',
+               'sensor.gw2000a_outdoor_temperature',
+               'sensor.gw2000a_humidity',
+               'sensor.gw2000a_solar_lux'
+             ) | map(attribute='last_changed') | max) >= timedelta(hours=4) }}
+        id: "outdoor readings unchanged for 4 hours"
       - trigger: state
         entity_id:
           - sensor.gw2000a_solar_lux
         to: unavailable
         for:
           minutes: 1
+        id: "unavailable for 1 minute"
     conditions: []
     actions:
       - parallel:
           - action: script.send_to_home_log
             metadata: {}
             data:
-              message: "Ecowitt GW2000A({{ trigger.entity_id }}) has frozen or is unavailable. Rebooting."
+              message: "Ecowitt GW2000A has frozen or is unavailable ({{ trigger.id }}). Rebooting."
               title: Ecowitt
               log_level: "Debug"
           - sequence:
