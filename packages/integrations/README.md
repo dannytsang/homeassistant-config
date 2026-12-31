@@ -77,7 +77,7 @@ Each package's README is its implementation guide. The source YAML is linked bes
 
 | Integration | Current package contents | Documentation |
 |-------------|--------------------------|---------------|
-| **[Alarm](alarm.yaml)** | 8 automations, 5 scripts | [README](alarm_README.md) |
+| **[Alarm](alarm.yaml)** | 9 automations, 5 scripts | [README](alarm_README.md) |
 | **[Nuki](nuki.yaml)** | 3 automations, 2 scripts | [README](nuki_README.md) |
 | **[Smoke Alarm](smoke_alarm.yaml)** | 6 automations, 1 script | [README](smoke_alarm_README.md) |
 | **[UniFi Protect](unifi_protect.yaml)** | 4 automations | [README](unifi_protect_README.md) |
