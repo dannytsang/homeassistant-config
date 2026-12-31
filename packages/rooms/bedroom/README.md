@@ -117,7 +117,7 @@ The Sleep as Android package receives webhook events, stores the latest event in
 | `input_number.blind_open_position_threshold` | Shared threshold for treating blinds as open. |
 | `input_number.blind_closed_position_threshold` | Shared threshold for treating blinds as closed. |
 | `input_number.bedroom_blind_closed_threshold` | Bedroom-specific closed threshold used by some TV and timed-open logic. |
-| `input_number.bedroom_tv_glare_brightness_threshold` | Front garden light level (lux) above which daylight counts as glare on the bedroom TV. Raise it to keep the blind up more often. |
+| `input_number.bedroom_tv_glare_brightness_threshold` | Front garden light level (lux) above which daylight counts as glare on the bedroom TV. Raise it to keep the blind up more often. The TV sensor turning off for under 2 minutes, such as after a restart, does not move the blind. |
 
 ## Everyday Behavior
 

@@ -136,6 +136,8 @@ The package controls three living room blinds and avoids moving them if the livi
 | `Living Room: Outside Went Darker` | Opens blinds again when outside brightness drops and computers are off. |
 | `Living Room: Computer Turned Off` | Opens blinds after computers have been off long enough during daytime. |
 
+The three brightness automations ignore the light sensor returning from `unavailable` or `unknown`, such as after a Home Assistant restart.
+
 ### TV, Media, And Computers
 
 | Automation/Script | Behavior |

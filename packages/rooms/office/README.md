@@ -306,6 +306,8 @@ The main inputs are outdoor brightness, sun position, computer state, and whethe
 | `Office: Really Bright Outside` | Outdoor brightness exceeds high threshold for 1 minute | Closes blinds to reduce glare when a computer is active. |
 | `Office: Outside Went Darker` | Outdoor brightness stays below low threshold for 5 minutes | Opens blinds when it is no longer too bright. |
 
+The three brightness automations ignore the light sensor returning from `unavailable` or `unknown`, such as after a Home Assistant restart.
+
 Window safety is handled by checking `binary_sensor.office_windows`. A state of `on` means open, so blind closure is skipped where closure could be unsafe.
 
 ### Lighting, Remote, And Devices

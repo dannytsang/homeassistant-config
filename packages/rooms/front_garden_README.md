@@ -84,13 +84,13 @@ sequenceDiagram
 
 ### Summer Sunlight Blind Helper
 
-`Front Garden: Below Direct Sun Light` triggers when `sensor.front_garden_motion_illuminance` stays below `input_number.close_blinds_brightness_threshold` for 10 minutes and `sensor.season` is `summer`.
+`Front Garden: Below Direct Sun Light` triggers when `sensor.front_garden_motion_illuminance` stays below `input_number.close_blinds_brightness_threshold` for 10 minutes and `sensor.season` is `summer`. It ignores the sensor returning from `unavailable` or `unknown`, such as after a Home Assistant restart.
 
 | Blind | Condition | Action |
 |-------|-----------|--------|
 | Office | Summer brightness trigger fires | Set `cover.office_blinds` to position `25`. |
 | Bedroom | `cover.bedroom_blinds` current position is below `input_number.blind_closed_position_threshold`, before sunset, and `binary_sensor.bedroom_tv_powered_on` is `off` | Open `cover.bedroom_blinds`. |
-| Ashlee's bedroom | `cover.ashlees_bedroom_blinds` current position is below `input_number.blind_closed_position_threshold` and current time is before `input_datetime.childrens_bed_time` | Open `cover.ashlees_bedroom_blinds`. |
+| Ashlee's bedroom | `cover.ashlees_bedroom_blinds` current position is below `input_number.blind_closed_position_threshold` and current time is between sunrise and `input_datetime.childrens_bed_time` | Open `cover.ashlees_bedroom_blinds`. |
 
 ### Lockbox Monitoring
 
