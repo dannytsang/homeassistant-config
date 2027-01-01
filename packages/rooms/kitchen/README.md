@@ -23,7 +23,7 @@ For non-technical users, the important behavior is:
 | Oven | Preheat detection notifies people at home, resets after the oven is off, and warns if the oven stays on after preheat. |
 | Dishwasher | Cycle state is tracked, tablets are consumed from stock, low stock is notified, and completion is announced or logged depending on presence. |
 | Safety | The [shared smoke alerts](../../smoke_alarms_README.md) notify the household and announce on Alexa immediately, then every minute while smoke is reported. The camera runs independently. |
-| Energy signals | If the kitchen is occupied while grid import is high and battery conditions allow, RGB lights signal the grid-use event. |
+| Energy signals | If the kitchen is occupied while the house draws grid power and the battery has charge, the RGB lights turn pink. See [light signals](../../integrations/messaging/README.md#light_signalsyaml). |
 | Cooking probe | MEATER start and target-temperature events are logged. |
 
 ## How The Kitchen Decides What To Do
@@ -86,7 +86,7 @@ flowchart LR
 | Water softener | 2 automations | Warns when the salt distance stays above the low or no salt threshold for 2 hours. |
 | Oven | 3 automations, 1 script | Detects preheat, resets the preheat helper, and announces long-on events. |
 | Dishwasher | 4 automations, 1 script | Tracks cycle state, completion, tablet usage, and tablet stock. |
-| General/safety | 6 automations | Paper drawer alert, grid-use RGB signalling, smoke alarm response, kettle boiled announcement, and alarm-mode motion logging. |
+| General/safety | 4 automations | Paper drawer alert, smoke alarm response, kettle boiled announcement, and alarm-mode motion logging. |
 | Sensors | 12 history sensors, 6 template groups | Tracks appliance runtime/open time and creates running/alert binary sensors. |
 
 ### `meater.yaml`
@@ -172,8 +172,6 @@ Power-user note: the timer event automation listens for both cooker and table di
 
 | Automation | Behavior |
 |------------|----------|
-| `Kitchen: Using Power From The Grid` | When grid power rises above 100 W, kitchen motion is on, RGB lights are off, and battery conditions match, turns RGB pink or pulses pink. |
-| `Kitchen: Stops using Power From The Grid` | When grid power drops below 100 W and both kitchen RGB lights are on while the front door is closed, turns the RGB lights off. |
 | `Kitchen: Smoke Alarm` | Calls `script.check_smoke_alarms` for critical notifications, Alexa and the shared timer. In the background, `script.analyse_smoke_alarm_image` shares the first snapshot in the home log and requests an Ollama assessment. |
 | `Kitchen: Paper Draw Opened` | Sends a direct notification when `binary_sensor.kitchen_paper_draw_contact` opens. |
 | `Kitchen: Alarm Armed Home Mode & Motion Detected` | Logs kitchen motion while the house alarm is armed home and `group.jd_computer` is off. |
@@ -183,7 +181,7 @@ Power-user note: the timer event automation listens for both cooker and table di
 | Type | Count | Important Examples |
 |------|-------|--------------------|
 | Scenes | 16 | Main lights dim/off, accent on/dim/off, ambient dim/off, table/cooker on, blue/red/pink RGB scenes. |
-| Scripts | 6 | `kitchen_cancel_all_light_timers`, `kitchen_oven_preheated_notification`, `dishwashing_complete_notification`, `kitchen_pulse_ambient_light_pink`. |
+| Scripts | 5 | `kitchen_cancel_all_light_timers`, `kitchen_oven_preheated_notification`, `dishwashing_complete_notification`. |
 
 ## Sensors
 

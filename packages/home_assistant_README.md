@@ -47,7 +47,7 @@ Comprehensive startup check running the following **in parallel**:
 | Zappi EV charger | If `input_boolean.enable_zappi_automations` is on and an EV is connected, calls `script.zappi_check_ev_charge` with current electricity rates |
 | Terina's work laptop | Calls `script.check_terinas_work_laptop_status` to adjust living room light thresholds |
 | 3D printer light | Calls `script.3d_printer_check_turn_off_light` |
-| Porch light | If the front door is closed (`binary_sensor.front_door` = `off`), turns off the porch light and all `dedicate_notification_light` label lights |
+| Porch light | If the front door is closed (`binary_sensor.front_door` = `off`), turns off the porch light |
 
 ---
 

@@ -1,5 +1,5 @@
 # Created by Danny Tsang <danny@tsang.uk>
-# Ranks what the RGB signal lights should show. Nothing switches lights from here yet.
+# Ranks what the RGB signal lights should show, and shows it.
 # https://github.com/dannytsang/homeassistant-config/issues/114
 template:
   - binary_sensor:
@@ -33,3 +33,172 @@ template:
             ('grid_power', is_state('binary_sensor.grid_power_in_use', 'on')
               and is_state('binary_sensor.kitchen_area_motion', 'on'))
           ] | selectattr(1) | map(attribute=0) | join(',') or 'none' }}
+
+automation:
+  - id: "1798836300000"
+    alias: "Light Signals: Show Active Signals"
+    description: "The only automation that switches the stairs and kitchen signal lights. Emergencies also borrow the bedroom lights."
+    triggers:
+      - trigger: state
+        entity_id: sensor.active_light_signals
+        not_to: [unavailable, unknown]
+      - trigger: homeassistant
+        event: start
+      # A reload stops the flashing, so pick it up again.
+      - trigger: event
+        event_type: automation_reloaded
+    variables:
+      colours:
+        fire: [255, 0, 0]
+        carbon_monoxide: [255, 180, 0]
+        intruder: [150, 0, 255]
+        water_leak: [0, 255, 255]
+        front_door_open: [0, 0, 255]
+        grid_power: [255, 0, 150]
+      emergency_names: [fire, carbon_monoxide, intruder, water_leak]
+      kitchen_only: [grid_power]
+      signals: "{{ states('sensor.active_light_signals').split(',') }}"
+      emergencies: "{{ signals | select('in', emergency_names) | list }}"
+      before: >-
+        {{ trigger.from_state.state
+           if trigger.from_state is defined and trigger.from_state else 'unknown' }}
+      was_emergency: >-
+        {{ before.split(',') | select('in', emergency_names) | list | count > 0 }}
+      saved: "{{ states['scene.before_emergency_lights'] is not none }}"
+      top: "{{ signals | first }}"
+      stairs: "{{ signals | reject('in', kitchen_only) | first | default('none') }}"
+    actions:
+      - if: "{{ emergencies | count > 0 }}"
+        then:
+          # Remember the lights once, but not after a restart, when they may already be flashing.
+          - if: "{{ not saved and before not in ['unknown', 'unavailable'] }}"
+            then:
+              - action: scene.create
+                continue_on_error: true
+                data:
+                  scene_id: before_emergency_lights
+                  snapshot_entities: &bedroom_lights
+                    - light.bedroom_lamp_left
+                    - light.bedroom_lamp_right
+                    - light.under_bed_left
+                    - light.under_bed_right
+                    - light.bedroom_clock_matrix
+                    - light.bedroom_clock_indicator_1
+                    - light.bedroom_clock_indicator_2
+                    - light.bedroom_clock_indicator_3
+          # These relays feed the signal lights. Off means the lights have no power.
+          - action: switch.turn_on
+            continue_on_error: true
+            target:
+              entity_id:
+                - switch.stairs_light_switch_0
+                - switch.kitchen_table_light_switch_0
+                - switch.kitchen_cooker_light
+          - repeat:
+              while: >-
+                {{ states('sensor.active_light_signals').split(',')
+                   | select('in', emergency_names) | list | count > 0 }}
+              sequence:
+                - repeat:
+                    for_each: "{{ emergencies }}"
+                    sequence:
+                      - variables:
+                          colour: "{{ colours[repeat.item] }}"
+                          dark: "{{ repeat.item == 'intruder' and is_state('sun.sun', 'below_horizon') }}"
+                          nobody_home: "{{ is_state('group.anyone', 'not_home') }}"
+                      - if: "{{ dark and not nobody_home }}"
+                        then:
+                          # Light up the intruder, not the bedroom.
+                          - action: light.turn_on
+                            continue_on_error: true
+                            target:
+                              entity_id: *bedroom_lights
+                            data:
+                              rgb_color: "{{ colour }}"
+                              brightness_pct: 10
+                          - action: light.turn_on
+                            continue_on_error: true
+                            target: &signal_lights
+                              entity_id:
+                                - light.stairs_ambient
+                                - light.kitchen_cooker_rgb
+                                - light.kitchen_table_rgb
+                            data:
+                              rgb_color: "{{ colour }}"
+                              brightness_pct: 100
+                          - delay: 2
+                          - action: light.turn_on
+                            continue_on_error: true
+                            target: *signal_lights
+                            data:
+                              rgb_color: [255, 255, 255]
+                              brightness_pct: 100
+                          - delay: 2
+                        else:
+                          - action: light.turn_on
+                            continue_on_error: true
+                            target: &all_signal_lights
+                              entity_id:
+                                - light.stairs_ambient
+                                - light.kitchen_cooker_rgb
+                                - light.kitchen_table_rgb
+                                - light.bedroom_lamp_left
+                                - light.bedroom_lamp_right
+                                - light.under_bed_left
+                                - light.under_bed_right
+                                - light.bedroom_clock_matrix
+                                - light.bedroom_clock_indicator_1
+                                - light.bedroom_clock_indicator_2
+                                - light.bedroom_clock_indicator_3
+                            data:
+                              rgb_color: "{{ colour }}"
+                              brightness_pct: "{{ 10 if dark else 100 }}"
+                          - delay: 2
+                          - action: light.turn_off
+                            continue_on_error: true
+                            target: *all_signal_lights
+                          - delay: 1
+        else:
+          - if: "{{ saved }}"
+            then:
+              - action: scene.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: scene.before_emergency_lights
+              - action: scene.delete
+                continue_on_error: true
+                target:
+                  entity_id: scene.before_emergency_lights
+            else:
+              # A restart loses the saved lights, so use warm white instead.
+              - if: "{{ was_emergency }}"
+                then:
+                  - action: light.turn_on
+                    continue_on_error: true
+                    target:
+                      entity_id: *bedroom_lights
+                    data:
+                      rgb_color: [255, 197, 143]
+                      brightness_pct: 40
+          - repeat:
+              for_each:
+                - lights: [light.stairs_ambient]
+                  signal: "{{ stairs }}"
+                - lights: [light.kitchen_cooker_rgb, light.kitchen_table_rgb]
+                  signal: "{{ top }}"
+              sequence:
+                - if: "{{ repeat.item.signal in colours }}"
+                  then:
+                    - action: light.turn_on
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ repeat.item.lights }}"
+                      data:
+                        rgb_color: "{{ colours[repeat.item.signal] }}"
+                        brightness: 255
+                  else:
+                    - action: light.turn_off
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ repeat.item.lights }}"
+    mode: restart

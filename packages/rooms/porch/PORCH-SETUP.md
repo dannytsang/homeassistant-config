@@ -48,7 +48,7 @@ sequenceDiagram
 | `scene.porch_green_light` | Green status color. |
 | `scene.porch_red_light` | Red status color. |
 | `scene.porch_blue_light` | Blue status color. |
-| `scene.front_door_open_notification` | Sets `light.stairs_ambient` blue for door-open notification. |
+| `scene.front_door_open_notification` | Sets `light.stairs_ambient` blue. No automation uses it. |
 
 ## Maintenance Checks
 
@@ -69,4 +69,4 @@ sequenceDiagram
 | Motion lighting is slow | This is intentional: motion must remain on for 2 minutes before the light turns on. |
 | Entry direction is wrong | The template only looks at porch motion state when the front door changes. |
 | Counter does not reset immediately | Reset automations wait for the door to remain open or closed for 20 seconds. |
-| Door notification lights remain on | Check `script.front_door_closed_notification` and the kitchen/stairs light entities it turns off. |
+| Door notification lights remain on | Check `sensor.active_light_signals` and the trace of `Light Signals: Show Active Signals`. |
