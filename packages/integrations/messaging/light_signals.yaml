@@ -1,0 +1,35 @@
+# Created by Danny Tsang <danny@tsang.uk>
+# Ranks what the RGB signal lights should show. Nothing switches lights from here yet.
+# https://github.com/dannytsang/homeassistant-config/issues/114
+template:
+  - binary_sensor:
+      - name: Grid Power In Use
+        unique_id: grid_power_in_use
+        # A minute's delay stops short bursts of grid power flickering the signal.
+        delay_on: "00:01:00"
+        delay_off: "00:01:00"
+        state: >-
+          {{ states('sensor.grid_power') | float(0) > 100
+             and states('sensor.growatt_sph_battery_state_of_charge') | float(0)
+               > states('input_number.growatt_battery_discharge_stop_soc') | float(0)
+             and not is_state('sensor.growatt_sph_inverter_mode', 'Battery first') }}
+  - sensor:
+      - name: Active Light Signals
+        unique_id: active_light_signals
+        # Most important first. The order of this list is the priority.
+        state: >-
+          {{ [
+            ('fire', is_state('binary_sensor.smoke_alarms', 'on')),
+            ('carbon_monoxide', expand(
+                'binary_sensor.nest_protect_living_room_co_status',
+                'binary_sensor.nest_protect_office_co_status',
+                'binary_sensor.nest_protect_upstairs_co_status')
+              | selectattr('state', 'eq', 'on') | list | count > 0),
+            ('intruder', is_state('alarm_control_panel.house_alarm', 'triggered')
+              and is_state('input_boolean.enable_alarm_automations', 'on')),
+            ('water_leak', is_state('binary_sensor.house_leak_detected', 'on')),
+            ('front_door_open', is_state('binary_sensor.front_door', 'on')
+              and is_state('group.tracked_people', 'home')),
+            ('grid_power', is_state('binary_sensor.grid_power_in_use', 'on')
+              and is_state('binary_sensor.kitchen_area_motion', 'on'))
+          ] | selectattr(1) | map(attribute=0) | join(',') or 'none' }}
