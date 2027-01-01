@@ -14,6 +14,7 @@ This documentation covers every YAML file in this folder:
 | `telegram.yaml` | Telegram inbound events and Telegram delivery | 3 automations, 2 scripts |
 | `callmebot.yaml` | WhatsApp delivery through CallMeBot | 2 REST notify services, 1 script |
 | `message_callback.yaml` | Mobile action-button callback routing | 1 automation |
+| `light_signals.yaml` | Ranked list of what the RGB signal lights should show | 2 template sensors |
 
 ## Quick Summary
 
@@ -73,6 +74,7 @@ flowchart LR
         Telegram[telegram.yaml]
         WhatsApp[callmebot.yaml]
         Callback[message_callback.yaml]
+        Signals[light_signals.yaml]
         Readme[README.md]
     end
 
@@ -82,6 +84,7 @@ flowchart LR
     Telegram --> TelegramDelivery[Telegram bot events and messages]
     WhatsApp --> CallMeBot[CallMeBot REST notify services]
     Callback --> Actions[Mobile notification action handling]
+    Signals --> Ranking[Ranked light signals]
     Readme --> Reference[User and power-user reference]
 ```
 
@@ -189,6 +192,15 @@ This file contains one automation, `Mobile Notification Action Router`, that lis
 | `switch_off_attic_lights` | Logs the event and turns off `light.attic`. |
 | `update_home_assistant` | Logs the event and installs `update.home_assistant_core_update` with backup. |
 | `zappi_stop` | Logs the event and sets `select.zappi_myenergi_zappi_charge_mode` to `Stopped`. |
+
+### `light_signals.yaml`
+
+Works out what the RGB signal lights should show. The sensors only report for now; the lights are still switched by the front door and kitchen automations.
+
+| Entity | Summary |
+|--------|---------|
+| `sensor.active_light_signals` | Comma-separated list of the signals that are true now, most important first, or `none`. The order is `fire`, `carbon_monoxide`, `intruder`, `water_leak`, `front_door_open`, `grid_power`. |
+| `binary_sensor.grid_power_in_use` | On when the house has drawn more than 100 W from the grid for a minute while the battery has charge to give and the inverter isn't in `Battery first` mode. Turns off after a minute without this. |
 
 ## Everyday Behavior
 

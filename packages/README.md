@@ -116,6 +116,7 @@ See [Integrations Overview](integrations/README.md) for detailed integration doc
 | [home_assistant_mobile.yaml](integrations/messaging/home_assistant_mobile.yaml) | Mobile app notifications | [README](integrations/messaging/README.md) |
 | [callmebot.yaml](integrations/messaging/callmebot.yaml) | WhatsApp via CallMeBot | [README](integrations/messaging/README.md) |
 | [message_callback.yaml](integrations/messaging/message_callback.yaml) | Actionable notification callback handling | [README](integrations/messaging/README.md) |
+| [light_signals.yaml](integrations/messaging/light_signals.yaml) | Ranked light signals | [README](integrations/messaging/README.md) |
 
 ### Climate & HVAC
 
