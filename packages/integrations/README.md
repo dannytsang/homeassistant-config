@@ -10,7 +10,7 @@ Integration-specific configuration organized by functional domain. Each package 
 
 | Metric | Count |
 |--------|-------|
-| Integration YAML files | 45 |
+| Integration YAML files | 46 |
 | Integration automations | 125 |
 | Integration scripts | 74 |
 | Integration sensors | 36 |
@@ -87,8 +87,9 @@ Each package's README is its implementation guide. The source YAML is linked bes
 
 | Integration | Current package contents | Documentation |
 |-------------|--------------------------|---------------|
+| **[Dawarich](dawarich.yaml)** | 1 automation, 1 REST command | [README](dawarich_README.md) |
 | **[ESPHome](esphome.yaml)** | 2 automations | [README](esphome_README.md) |
-| **[Passive location publishing](owntracks.yaml)** | 3 automations, 1 REST command | [README](owntracks_README.md) |
+| **[OwnTracks](owntracks.yaml)** | 2 automations | [README](owntracks_README.md) |
 | **[SFTPGo](sftpgo.yaml)** | 1 shell command | [README](sftpgo_README.md) |
 | **[Supervisor](supervisor.yaml)** | 12 automations, 1 script | [README](supervisor_README.md) |
 | **[UPS](ups.yaml)** | 4 automations, 1 template block | [README](ups_README.md) |

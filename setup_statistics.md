@@ -14,7 +14,7 @@ State counts are tracked separately in [statistics.md](statistics.md), because t
 
 | Metric | Count |
 |--------|-------|
-| Package YAML files | 70 |
+| Package YAML files | 72 |
 | Package README files | 66 |
 | Package automations | 372 |
 | UI automations in `automations.yaml` | 2 deprecated water leak automations |
@@ -94,6 +94,7 @@ State counts are tracked separately in [statistics.md](statistics.md), because t
 | `integrations/energy/solar_assistant.yaml` | 1 | 6 scripts, 12 sensors, 8 template blocks |
 | `integrations/energy/solcast.yaml` | 1 | 1 script |
 | `integrations/energy/zappi.yaml` | 6 | 1 script |
+| `integrations/dawarich.yaml` | 1 | 1 REST command; native Dawarich location publishing |
 | `integrations/esphome.yaml` | 2 | ESPHome update and recovery automation |
 | `integrations/git.yaml` | 1 | GitHub Actions deployment hook |
 | `integrations/grocy.yaml` | 0 | 2 REST commands, 2 sensors |
@@ -109,7 +110,7 @@ State counts are tracked separately in [statistics.md](statistics.md), because t
 | `integrations/messaging/telegram.yaml` | 3 | 2 scripts |
 | `integrations/n8n.yaml` | 0 | 1 shell command |
 | `integrations/nuki.yaml` | 3 | 2 scripts |
-| `integrations/owntracks.yaml` | 3 | 1 REST command; passive location publishing (Dawarich and OwnTracks) |
+| `integrations/owntracks.yaml` | 2 | OwnTracks location publishing |
 | `integrations/paperless.yaml` | 1 | 1 sensor |
 | `integrations/sftpgo.yaml` | 0 | 1 shell command |
 | `integrations/smoke_alarm.yaml` | 6 | Nest Protect safety handling |

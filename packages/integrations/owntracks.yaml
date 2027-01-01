@@ -1,52 +1,5 @@
 # Created by Danny Tsang <danny@tsang.uk>
 automation:
-  - id: "1744064001680"
-    alias: "People: Update Danny's Owntracks"
-    description: "Send passive device tracker updates to Dawarich using the OwnTracks API."
-    triggers:
-      - trigger: state
-        entity_id:
-          - device_tracker.top_dog
-    conditions: []
-    actions:
-      - variables:
-          location: >-
-            {% set tracker = trigger.to_state
-              if trigger is defined and trigger.to_state is defined
-              else states.device_tracker.top_dog %}
-            {% if tracker is defined and tracker is not none
-              and tracker.state not in ['unknown', 'unavailable']
-              and is_number(tracker.attributes.get('latitude'))
-              and is_number(tracker.attributes.get('longitude')) %}
-              {% set lat = tracker.attributes.latitude | float %}
-              {% set lon = tracker.attributes.longitude | float %}
-              {% if -90 <= lat <= 90 and -180 <= lon <= 180
-                and (lat != 0 or lon != 0) %}
-                {% set ns = namespace(fields=[
-                  ('_type', 'location'), ('t', 'p'), ('tid', 'ha'),
-                  ('lat', lat), ('lon', lon),
-                  ('tst', as_timestamp(tracker.last_updated) | int)]) %}
-                {% for key, attribute in [
-                  ('alt', 'altitude'), ('vac', 'vertical_accuracy'),
-                  ('acc', 'gps_accuracy'), ('vel', 'speed'), ('cog', 'course')] %}
-                  {% set value = tracker.attributes.get(attribute) %}
-                  {% if is_number(value) %}
-                    {% set ns.fields = ns.fields + [(key, value | float)] %}
-                  {% endif %}
-                {% endfor %}
-                {{ dict(ns.fields) }}
-              {% else %}
-                {{ {} }}
-              {% endif %}
-            {% else %}
-              {{ {} }}
-            {% endif %}
-      - condition: template
-        value_template: "{{ location is mapping and location.get('_type') == 'location' }}"
-      - action: rest_command.dawarich_location_danny
-        data:
-          location: "{{ location }}"
-    mode: single
   - id: "1744064001681"
     alias: "People: Update Terina's Owntracks"
     description: "https://devblog.yvn.no/posts/replacing-maps-timeline-with-owntracks/"
@@ -105,14 +58,3 @@ automation:
             }
           retain: true
     mode: single
-
-rest_command:
-  dawarich_location_danny:
-    url: !secret dawarich_owntracks_url
-    method: POST
-    content_type: "application/json"
-    headers:
-      authorization: !secret dawarich_authorization_danny
-    payload: "{{ location | to_json }}"
-    timeout: 15
-    verify_ssl: true
