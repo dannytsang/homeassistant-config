@@ -41,7 +41,22 @@ flowchart TB
 |------------|----|---------|--------|
 | `HVAC: House Target Temperature Changed` | `1678125037184` | `sensor.thermostat_target_temperature` changes | Logs the change and sets six TRVs to the new target temperature. |
 | `HVAC: Radiators Below Target Temperature` | `1678271646645` | Monitored radiator temperature stays below its minimum target for 30 minutes | Sends Danny a room-specific radiator call-for-heat notification, unless the boiler is already heating. |
-| `HVAC: Keep Radiators On Manual` | `1798747200000` | A TRV switches to `auto` or its target falls below 20°C for 10 seconds, or the check every 30 minutes | Switches TRVs on `auto` to `manual` and sets the low ones to 22°C. Covers the same six TRVs as the sync below. Skips a TRV that is off or unavailable. |
+| `HVAC: Keep Radiators On Manual` | `1798747200000` | A TRV switches to `auto` or its target changes for 10 seconds, a room setting changes, or the check every 30 minutes | Switches TRVs on `auto` to `manual`, and raises a target below the room setting back to it. Changing a room setting moves that TRV up or down. Otherwise never lowers a target. Covers the same six TRVs as the sync below. Skips a TRV that is off or unavailable. |
+
+## Room Settings
+
+One UI helper per room, the lowest target its TRV may have. Turning a TRV up by hand is left alone; turning it down below the setting is put back.
+
+| Room | Setting |
+|------|---------|
+| Ashlee's bedroom | `input_number.ashlees_bedroom_radiator_target` |
+| Bedroom | `input_number.bedroom_radiator_target` |
+| Kitchen | `input_number.kitchen_radiator_target` |
+| Leo's bedroom | `input_number.leos_bedroom_radiator_target` |
+| Living room | `input_number.living_room_radiator_target` |
+| Office | `input_number.office_radiator_target` |
+
+Keep `HVAC: House Target Temperature Changed` off while these are in use: it sets all six TRVs to the same temperature.
 
 ## TRVs Synced To Main Target
 

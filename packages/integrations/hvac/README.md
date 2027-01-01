@@ -73,7 +73,7 @@ This file is the TRV and radiator-monitoring layer.
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
 | TRV sync | 1 automation | Copies `sensor.thermostat_target_temperature` to six TRVs. |
-| Radiator manual mode | 1 automation | Keeps lived in rooms' TRVs on `manual` and sets a target to 22°C when it falls below 20°C. Never lowers a target. |
+| Radiator manual mode | 1 automation | Keeps lived in rooms' TRVs on `manual` and at or above `input_number.<room>_radiator_target`. Only lowers a target when that setting changes. |
 | Radiator alerting | 1 automation | Alerts when bedroom, Leo's room, living room, or office stays below minimum target for 30 minutes while the boiler is not heating. |
 | Boiler delta sensors | 4 statistics sensors | Tracks boiler flow temperature delta over 24 hours and 30 days. |
 | Radiator template sensors | 26 template sensors | Current, target, thermostat, and minimum-target temperature sensors. |
