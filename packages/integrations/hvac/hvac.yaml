@@ -120,13 +120,14 @@ automation:
     alias: "HVAC: Keep Radiators On Manual"
     description: >-
       The radiator valves have their own timetable, which drops them to 17c twice a day.
-      Puts lived in rooms back on manual when a valve is following its timetable, and sets the target
-      to 22c when it falls below 20c. Never turns a radiator down,
+      Puts lived in rooms back on manual when a valve is following its timetable, and raises the target
+      to the room's setting (input_number.<room>_radiator_target) when it falls below it.
+      Only turns a radiator down when the room's setting is changed,
       because the Hive thermostat decides when the heating runs. Valves that are switched off are left alone.
     trace:
       stored_traces: 20
     triggers:
-      - trigger: numeric_state
+      - trigger: state
         entity_id: &lived_in_radiators
           - climate.ashlees_bedroom_radiator
           - climate.bedroom_radiator
@@ -135,7 +136,6 @@ automation:
           - climate.living_room_radiator
           - climate.office_radiator
         attribute: temperature
-        below: 20
         for:
           seconds: 10
       - trigger: state
@@ -144,11 +144,32 @@ automation:
         to: "auto"
         for:
           seconds: 10
+      - alias: Room setting changed
+        trigger: state
+        entity_id:
+          - input_number.ashlees_bedroom_radiator_target
+          - input_number.bedroom_radiator_target
+          - input_number.kitchen_radiator_target
+          - input_number.leos_bedroom_radiator_target
+          - input_number.living_room_radiator_target
+          - input_number.office_radiator_target
+        not_from:
+          - "unavailable"
+          - "unknown"
+        not_to:
+          - "unavailable"
+          - "unknown"
+        for:
+          seconds: 3
+        id: room_setting
       - alias: Check again in case a valve missed the command
         trigger: time_pattern
         minutes: "/30"
     variables:
       radiators: *lived_in_radiators
+      changed_radiator: >-
+        {{ trigger.entity_id | replace('input_number.', 'climate.') | replace('_radiator_target', '_radiator')
+        if trigger.id == 'room_setting' and trigger.from_state is not none else '' }}
       timetable_radiators: >-
         {{ expand(radiators)
         | selectattr('state', 'eq', 'heat')
@@ -156,18 +177,23 @@ automation:
         | selectattr('attributes.preset_mode', 'eq', 'auto')
         | map(attribute='entity_id')
         | list }}
-      low_radiators: >-
-        {{ expand(radiators)
-        | selectattr('state', 'eq', 'heat')
-        | selectattr('attributes.temperature', 'defined')
-        | selectattr('attributes.temperature', 'number')
-        | selectattr('attributes.temperature', 'lt', 20)
-        | map(attribute='entity_id')
-        | list }}
+      # Rooms to change, with the target for each. A room whose setting is unavailable is skipped.
+      new_targets: >-
+        {% set rooms = namespace(items=[]) %}
+        {% for radiator in expand(radiators) | selectattr('state', 'eq', 'heat') %}
+          {% set current = radiator.attributes.temperature | default(none) %}
+          {% set setting = states('input_number.' ~ radiator.object_id ~ '_target') | float(0) %}
+          {% if setting > 0 and current is number
+            and (current < setting or (radiator.entity_id == changed_radiator and current != setting)) %}
+            {% set rooms.items = rooms.items + [{
+              'entity_id': radiator.entity_id, 'name': radiator.name, 'temperature': setting}] %}
+          {% endif %}
+        {% endfor %}
+        {{ rooms.items }}
     conditions:
       - alias: At least one radiator needs changing
         condition: template
-        value_template: "{{ (timetable_radiators + low_radiators) | count > 0 }}"
+        value_template: "{{ timetable_radiators | count + new_targets | count > 0 }}"
     actions:
       - alias: Stop following the valve timetable
         if:
@@ -186,23 +212,20 @@ automation:
                 {{ expand(timetable_radiators) | map(attribute='name') | join(', ') }}.
               title: ":hotsprings: Radiators"
               log_level: "Debug"
-      - alias: Raise targets that are too low
-        if:
-          - condition: template
-            value_template: "{{ low_radiators | count > 0 }}"
-        then:
-          - action: climate.set_temperature
-            target:
-              entity_id: "{{ low_radiators }}"
-            data:
-              temperature: 22
-          - action: script.send_to_home_log
-            data:
-              message: >-
-                Radiator target was below 20c. Raising to 22c:
-                {{ expand(low_radiators) | map(attribute='name') | join(', ') }}.
-              title: ":hotsprings: Radiators"
-              log_level: "Debug"
+      - alias: Set each radiator to its room setting
+        repeat:
+          for_each: "{{ new_targets }}"
+          sequence:
+            - action: climate.set_temperature
+              target:
+                entity_id: "{{ repeat.item.entity_id }}"
+              data:
+                temperature: "{{ repeat.item.temperature }}"
+            - action: script.send_to_home_log
+              data:
+                message: "Setting {{ repeat.item.name }} to {{ repeat.item.temperature }}c, the setting for this room."
+                title: ":hotsprings: Radiators"
+                log_level: "Debug"
     mode: queued
     max: 6
 
