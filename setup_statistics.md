@@ -26,7 +26,7 @@ State counts are tracked separately in [statistics.md](statistics.md), because t
 | Package template blocks | 45 |
 | Package groups | 15 |
 | Package MQTT entries | 122 |
-| REST commands | 3 |
+| REST commands | 4 |
 | Shell commands | 2 |
 | Conversation blocks | 1 |
 | Intent scripts | 13 |
@@ -109,7 +109,7 @@ State counts are tracked separately in [statistics.md](statistics.md), because t
 | `integrations/messaging/telegram.yaml` | 3 | 2 scripts |
 | `integrations/n8n.yaml` | 0 | 1 shell command |
 | `integrations/nuki.yaml` | 3 | 2 scripts |
-| `integrations/owntracks.yaml` | 3 | OwnTracks location publishing |
+| `integrations/owntracks.yaml` | 3 | 1 REST command; passive location publishing (Dawarich and OwnTracks) |
 | `integrations/paperless.yaml` | 1 | 1 sensor |
 | `integrations/sftpgo.yaml` | 0 | 1 shell command |
 | `integrations/smoke_alarm.yaml` | 6 | Nest Protect safety handling |

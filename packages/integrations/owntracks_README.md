@@ -1,68 +1,63 @@
 [<- Back to Integrations README](README.md) · [Packages README](../README.md) · [Main README](../../README.md)
 
-# OwnTracks Location Publishing
+# Passive Location Publishing
 
-This package republishes selected Home Assistant device tracker locations to MQTT using the OwnTracks location payload format. It covers Danny, Terina, and Leo so OwnTracks-compatible tools can consume Home Assistant's current location data.
+This package uses Home Assistant Companion app device tracker updates to
+record location history. Danny's location is sent directly to Dawarich's
+OwnTracks-compatible API; Terina and Leo continue to use their existing
+OwnTracks MQTT topics until their individual Dawarich accounts are ready.
 
 Background reference: <https://devblog.yvn.no/posts/replacing-maps-timeline-with-owntracks/>
 
-## Quick Summary
-
-| Area | What Happens |
-|------|--------------|
-| People covered | Danny, Terina, and Leo. |
-| Trigger | Each automation runs whenever its device tracker state changes. |
-| Output | A retained MQTT OwnTracks-style location message. |
-| MQTT topics | One topic per person/device. |
-
-## Package Contents
-
-| File | Purpose | Contents |
-|------|---------|----------|
-| `owntracks.yaml` | Device tracker to MQTT publishing | 3 automations |
-
-## Flow
-
-```mermaid
-flowchart LR
-    Danny[device_tracker.top_dog] --> DannyTopic[owntracks/danny/iphone]
-    Terina[device_tracker.terina_pixel_11_pro] --> TerinaTopic[owntracks/terina/oneplus]
-    Leo[device_tracker.iphone] --> LeoTopic[owntracks/leo/iphone]
-    DannyTopic --> MQTT[MQTT retained OwnTracks payload]
-    TerinaTopic --> MQTT
-    LeoTopic --> MQTT
-```
-
 ## Automations
 
-| Automation | ID | Source Tracker | MQTT Topic | Mode |
-|------------|----|----------------|------------|------|
-| `People: Update Danny's Owntracks` | `1744064001680` | `device_tracker.top_dog` | `owntracks/danny/iphone` | `single` |
-| `People: Update Terina's Owntracks` | `1744064001681` | `device_tracker.terina_pixel_11_pro` | `owntracks/terina/oneplus` | `single` |
-| `People: Update Leo's Owntracks` | `1744064001682` | `device_tracker.iphone` | `owntracks/leo/iphone` | `single` |
+| Automation | ID | Source tracker | Destination | Mode |
+|------------|----|----------------|-------------|------|
+| `People: Update Danny's Owntracks` | `1744064001680` | `device_tracker.top_dog` | `rest_command.dawarich_location_danny` | `single` |
+| `People: Update Terina's Owntracks` | `1744064001681` | `device_tracker.terina_pixel_11_pro` | `owntracks/terina/oneplus` (MQTT) | `single` |
+| `People: Update Leo's Owntracks` | `1744064001682` | `device_tracker.iphone` | `owntracks/leo/iphone` (MQTT) | `single` |
 
-Each automation publishes with `retain: true`.
+Each automation runs on changes to its source device tracker. The legacy MQTT
+automations retain their existing payload and retain behaviour.
 
-## Published Payload
+## Dawarich setup
 
-| Field | Value |
-|-------|-------|
-| `_type` | `location` |
-| `t` | `p` |
-| `tid` | `ha` |
-| `lat` | Source tracker `latitude` attribute. |
-| `lon` | Source tracker `longitude` attribute. |
-| `alt` | Source tracker `altitude` attribute, default `0`. |
-| `vac` | Source tracker `vertical_accuracy` attribute, default `0`. |
-| `acc` | Source tracker `gps_accuracy` attribute, default `0`. |
-| `vel` | Source tracker `speed` attribute, default `0`. |
-| `cog` | Source tracker `course` attribute, default `0`. |
-| `tst` | Current Home Assistant timestamp as an integer. |
+Before deploying, configure the following secrets in the live Home Assistant
+`secrets.yaml`; never commit real values.
+
+```yaml
+dawarich_owntracks_url: "https://your-dawarich-host/api/v1/owntracks/points"
+dawarich_authorization_danny: "Bearer YOUR_PERSONAL_API_KEY"
+```
+
+Obtain the key from the user's Dawarich Account API access settings. Each
+future user must use their own account and key. Authorization is set in the
+REST command rather than passed through automation action data.
+
+After deploying, reload RESTful commands (`rest_command.reload`) and check
+that the new action is registered. Reload automations if needed. Verify a
+fresh Companion app location update appears in the correct Dawarich account
+before retiring the legacy recorder. Archive outstanding historical records.
+
+## Dawarich payload
+
+The automation builds a dictionary from the triggering device tracker state
+(manual runs use the current tracker state). The REST command serializes it
+as JSON using `to_json`.
+
+- Required: `_type`, `t`, `tid`, latitude, longitude, and the tracker state's
+  last-updated Unix timestamp.
+- Optional: altitude, vertical accuracy, GPS accuracy, speed, and course.
+  Missing or non-numeric values are omitted rather than replaced with zero.
+- Unknown/unavailable states, invalid coordinates and the (0, 0) coordinate
+  pair are not sent. Requests use HTTPS with certificate verification.
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---------|-------|
-| MQTT topic is missing | Confirm the source device tracker has changed state and the MQTT integration is connected. |
-| Location is stale | Check whether the source tracker attributes are updating in Home Assistant. |
-| Consumer cannot parse the payload | Inspect the retained MQTT message and confirm `lat` and `lon` are present on the source tracker. |
+| REST action missing | Reload RESTful commands after deploying the YAML. |
+| HTTP 401 | Confirm the account API key and `Bearer ` prefix. |
+| Location is stale | Check tracker attributes, automation trace and Dawarich's recent points. |
+| No location sent | Check the tracker has valid GPS coordinates. |
+| MQTT location missing for an unmigrated user | Check the source tracker and MQTT connection. |
