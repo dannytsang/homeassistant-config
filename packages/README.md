@@ -19,7 +19,7 @@ This directory contains Home Assistant configuration organized as [packages](htt
 | Package template blocks | 45 |
 | Package groups | 16 |
 | Package MQTT entries | 122 |
-| REST commands | 3 |
+| REST commands | 6 |
 | Shell commands | 2 |
 | Conversation blocks | 1 |
 | Intent scripts | 13 |
@@ -136,6 +136,7 @@ See [Integrations Overview](integrations/README.md) for detailed integration doc
 | [calendar.yaml](integrations/calendar.yaml) | Google Calendar event notifications with travel time | [README](integrations/calendar_README.md) |
 | [chromecast.yaml](integrations/chromecast.yaml) | Chromecast / Magic Mirror / Google TV | [README](integrations/chromecast_README.md) |
 | [cleaning.yaml](integrations/cleaning.yaml) | Deebot robot vacuum | [README](integrations/cleaning_README.md) |
+| [dawarich.yaml](integrations/dawarich.yaml) | Native Dawarich location publishing | [README](integrations/dawarich_README.md) |
 | [esphome.yaml](integrations/esphome.yaml) | ESPHome firmware updates and recovery | [README](integrations/esphome_README.md) |
 | [git.yaml](integrations/git.yaml) | GitHub CI/CD config auto-deploy | [README](integrations/git_README.md) |
 | [grocy.yaml](integrations/grocy.yaml) | Grocy inventory management | [README](integrations/grocy_README.md) |
@@ -143,7 +144,6 @@ See [Integrations Overview](integrations/README.md) for detailed integration doc
 | [n8n.yaml](integrations/n8n.yaml) | N8N workflow integration | [README](integrations/n8n_README.md) |
 | [nuki.yaml](integrations/nuki.yaml) | Nuki smart door lock | [README](integrations/nuki_README.md) |
 | [opendisplay.yaml](integrations/opendisplay.yaml) | E-paper household weather and calendar summary | [README](integrations/opendisplay_README.md) |
-| [owntracks.yaml](integrations/owntracks.yaml) | OwnTracks location publishing | [README](integrations/owntracks_README.md) |
 | [paperless.yaml](integrations/paperless.yaml) | Paperless-NGX document notifications | [README](integrations/paperless_README.md) |
 | [sftpgo.yaml](integrations/sftpgo.yaml) | SFTPGo file server commands | [README](integrations/sftpgo_README.md) |
 | [smoke_alarm.yaml](integrations/smoke_alarm.yaml) | Nest Protect smoke / CO detection | [README](integrations/smoke_alarm_README.md) |
