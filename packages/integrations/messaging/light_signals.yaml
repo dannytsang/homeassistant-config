@@ -67,11 +67,12 @@ automation:
       saved: "{{ states['scene.before_emergency_lights'] is not none }}"
       top: "{{ signals | first }}"
       stairs: "{{ signals | reject('in', kitchen_only) | first | default('none') }}"
+      stairs_before: "{{ before.split(',') | reject('in', kitchen_only) | first | default('none') }}"
     actions:
       - if: "{{ emergencies | count > 0 }}"
         then:
-          # Remember the lights once, but not after a restart, when they may already be flashing.
-          - if: "{{ not saved and before not in ['unknown', 'unavailable'] }}"
+          # Remember the lights as an emergency starts. After a restart they may already be flashing.
+          - if: "{{ not saved and not was_emergency and before not in ['unknown', 'unavailable'] }}"
             then:
               - action: scene.create
                 continue_on_error: true
@@ -197,8 +198,11 @@ automation:
                         rgb_color: "{{ colours[repeat.item.signal] }}"
                         brightness: 255
                   else:
-                    - action: light.turn_off
-                      continue_on_error: true
-                      target:
-                        entity_id: "{{ repeat.item.lights }}"
+                    # The night light also uses the stairs light, so only turn off a signal.
+                    - if: "{{ repeat.item.lights != ['light.stairs_ambient'] or stairs_before != 'none' }}"
+                      then:
+                        - action: light.turn_off
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item.lights }}"
     mode: restart
