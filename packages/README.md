@@ -10,7 +10,7 @@ This directory contains Home Assistant configuration organized as [packages](htt
 
 | Metric | Count |
 |--------|-------|
-| Package YAML files | 72 |
+| Package YAML files | 71 |
 | Package README files | 66 |
 | Package automations | 373 |
 | Package scripts | 131 |
@@ -19,7 +19,7 @@ This directory contains Home Assistant configuration organized as [packages](htt
 | Package template blocks | 45 |
 | Package groups | 16 |
 | Package MQTT entries | 122 |
-| REST commands | 4 |
+| REST commands | 6 |
 | Shell commands | 2 |
 | Conversation blocks | 1 |
 | Intent scripts | 13 |
@@ -143,7 +143,6 @@ See [Integrations Overview](integrations/README.md) for detailed integration doc
 | [n8n.yaml](integrations/n8n.yaml) | N8N workflow integration | [README](integrations/n8n_README.md) |
 | [nuki.yaml](integrations/nuki.yaml) | Nuki smart door lock | [README](integrations/nuki_README.md) |
 | [opendisplay.yaml](integrations/opendisplay.yaml) | E-paper household weather and calendar summary | [README](integrations/opendisplay_README.md) |
-| [owntracks.yaml](integrations/owntracks.yaml) | OwnTracks location publishing | [README](integrations/owntracks_README.md) |
 | [paperless.yaml](integrations/paperless.yaml) | Paperless-NGX document notifications | [README](integrations/paperless_README.md) |
 | [sftpgo.yaml](integrations/sftpgo.yaml) | SFTPGo file server commands | [README](integrations/sftpgo_README.md) |
 | [smoke_alarm.yaml](integrations/smoke_alarm.yaml) | Nest Protect smoke / CO detection | [README](integrations/smoke_alarm_README.md) |

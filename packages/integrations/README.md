@@ -10,14 +10,14 @@ Integration-specific configuration organized by functional domain. Each package 
 
 | Metric | Count |
 |--------|-------|
-| Integration YAML files | 46 |
+| Integration YAML files | 45 |
 | Integration automations | 125 |
 | Integration scripts | 74 |
 | Integration sensors | 36 |
 | Integration template blocks | 30 |
 | Integration groups | 4 |
 | Integration MQTT entries | 122 |
-| REST commands | 4 |
+| REST commands | 6 |
 | Shell commands | 2 |
 | Conversation blocks | 1 |
 | Intent scripts | 13 |
@@ -87,9 +87,8 @@ Each package's README is its implementation guide. The source YAML is linked bes
 
 | Integration | Current package contents | Documentation |
 |-------------|--------------------------|---------------|
-| **[Dawarich](dawarich.yaml)** | 1 automation, 1 REST command | [README](dawarich_README.md) |
+| **[Dawarich](dawarich.yaml)** | 3 automations, 3 REST commands | [README](dawarich_README.md) |
 | **[ESPHome](esphome.yaml)** | 2 automations | [README](esphome_README.md) |
-| **[OwnTracks](owntracks.yaml)** | 2 automations | [README](owntracks_README.md) |
 | **[SFTPGo](sftpgo.yaml)** | 1 shell command | [README](sftpgo_README.md) |
 | **[Supervisor](supervisor.yaml)** | 12 automations, 1 script | [README](supervisor_README.md) |
 | **[UPS](ups.yaml)** | 4 automations, 1 template block | [README](ups_README.md) |
