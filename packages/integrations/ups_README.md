@@ -2,7 +2,7 @@
 
 # UPS Monitoring
 
-This package logs unavailable UPS sensors, warns when battery runtime reaches five minutes or less while discharging, and estimates UPS power in watts.
+This package logs unavailable UPS sensors, reports UPS alarms, warns when battery runtime reaches five minutes or less while discharging, and estimates UPS power in watts.
 
 Home Assistant reference: <https://www.home-assistant.io/integrations/nut/>
 
@@ -12,14 +12,15 @@ Home Assistant reference: <https://www.home-assistant.io/integrations/nut/>
 |------|--------------|
 | Availability | One automation logs when any of five UPS status sensors becomes `unavailable`. |
 | Low runtime alerts | Three automations notify Danny and Terina when selected UPS runtime sensors fall below 301 seconds while on battery. |
+| Alarm alerts | One automation notifies Danny when any of the six NUT UPS alarm sensors reports an alarm. |
 | Power sensors | Six template sensors estimate UPS output power in watts. |
-| Notifications | Only the three low-runtime automations send direct notifications. |
+| Notifications | The alarm automation and the three low-runtime automations send direct notifications. |
 
 ## Package Contents
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `ups.yaml` | UPS alerting and calculated power sensors | 4 automations, 6 template sensors |
+| `ups.yaml` | UPS alerting and calculated power sensors | 5 automations, 6 template sensors |
 
 ## Enable runtime warnings
 
@@ -32,6 +33,7 @@ Only a runtime reading crossing below 301 seconds triggers a warning. The corres
 | Automation | ID | Trigger | Condition | Result |
 |------------|----|---------|-----------|--------|
 | `UPS: Status Change` | `1591963855737` | Any monitored status entity changes to `unavailable` | None | Writes the UPS name and triggering state to the home log at normal level. |
+| `UPS: Alarm Active` | `1798850400000` | An alarm sensor changes to an alarm, or Home Assistant starts (checked after 2 minutes) | An alarm is active | Direct notification to Danny, including during quiet hours. Run it manually to report all active alarms. |
 | `Living Room: UPS Below 5 Minutes Run time` | `1590564595890` | `sensor.lounge_ups_battery_runtime` below `301` | `sensor.lounge_ups_status_data` is `OB DISCHRG` | Direct notification to Danny and Terina. |
 | `Office: Server UPS On Battery With Less Than 5 Minutes` | `1591705795121` | `sensor.server_ups_battery_runtime` below `301` | `sensor.server_ups_status_data` is `OB DISCHRG` | Direct notification to Danny and Terina. |
 | `Office: Computer UPS On Battery With Less Than 5 Minutes` | `1613246359438` | `sensor.computer_ups_battery_runtime` below `301` | `sensor.computer_ups_status_data` is `OB DISCHRG` | Direct notification to Danny and Terina. |
@@ -45,6 +47,10 @@ Only a runtime reading crossing below 301 seconds triggers a warning. The corres
 | Server | `sensor.server_ups_status_data` |
 | 3D Printer | `sensor.threedprinterups_status_data` |
 | Family Computer | `sensor.familycomputerups_status_data` |
+
+## Alarm Sensors
+
+`sensor.living_room_lounge_ups_alarms`, `sensor.kitchen_kitchen_ups_alarms`, `sensor.office_server_ups_alarms`, `sensor.office_computer_ups_alarms`, `sensor.conservatory_threedprinter_alarms` and `sensor.living_room_familycomputerups_alarms`. Add any new NUT UPS to both lists in the automation.
 
 ## Template Sensors
 

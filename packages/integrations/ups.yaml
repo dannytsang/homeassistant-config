@@ -91,6 +91,66 @@ automation:
               - person.danny
               - person.terina
     mode: single
+  - id: "1798850400000"
+    alias: "UPS: Alarm Active"
+    description: >-
+      Notify Danny when any NUT UPS raises an alarm, and report alarms still
+      active after Home Assistant starts. Run manually to report all active alarms.
+    triggers:
+      - trigger: state
+        id: changed
+        entity_id:
+          - sensor.living_room_lounge_ups_alarms
+          - sensor.kitchen_kitchen_ups_alarms
+          - sensor.office_server_ups_alarms
+          - sensor.office_computer_ups_alarms
+          - sensor.conservatory_threedprinter_alarms
+          - sensor.living_room_familycomputerups_alarms
+        not_to:
+          - unknown
+          - unavailable
+      - trigger: homeassistant
+        id: start
+        event: start
+    conditions: []
+    actions:
+      - if:
+          - condition: trigger
+            id: start
+        then:
+          - alias: Give the NUT servers time to report
+            delay: "00:02:00"
+      - variables:
+          ups_names:
+            sensor.living_room_lounge_ups_alarms: Living Room
+            sensor.kitchen_kitchen_ups_alarms: Kitchen
+            sensor.office_server_ups_alarms: Server
+            sensor.office_computer_ups_alarms: Computer
+            sensor.conservatory_threedprinter_alarms: 3D Printer
+            sensor.living_room_familycomputerups_alarms: Family Computer
+          active_alarms: >-
+            {% set changed = trigger is defined and trigger.id | default('') == 'changed' %}
+            {% set ids = [trigger.entity_id] if changed else ups_names.keys() | list %}
+            {% set lines = namespace(items=[]) %}
+            {% for id in ids %}
+              {% set alarm = trigger.to_state.state if changed else states(id) %}
+              {% if alarm not in ['unknown', 'unavailable', ''] %}
+                {% set lines.items = lines.items + [ups_names[id] ~ ' UPS: ' ~ alarm] %}
+              {% endif %}
+            {% endfor %}
+            {{ lines.items | join('\n') }}
+      - condition: template
+        value_template: "{{ active_alarms | trim != '' }}"
+      - action: script.send_direct_notification
+        data:
+          message: "{{ active_alarms }}"
+          title: "⚠️ 🔋 UPS alarm"
+          people:
+            entity_id:
+              - person.danny
+          suppress_if_quiet: false
+    mode: queued
+    max: 10
 
 template:
   - sensor:
