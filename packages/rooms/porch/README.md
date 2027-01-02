@@ -56,7 +56,7 @@ flowchart TB
 | Section | YAML Objects | Summary |
 |---------|--------------|---------|
 | Motion lighting | 3 automations | Consolidated motion on/off handling, timer-finished shutoff, and starting the timer again after a Home Assistant restart. |
-| Door handling | 7 automations, 2 scripts, 1 scene | Logs entry/exit clues, turns lights on if dark, manages a front-door counter, and handles visual notification lights. |
+| Door handling | 7 automations | Logs entry/exit clues, turns lights on if dark, and manages a front-door counter. |
 | Light control | 2 automations, 4 porch scenes, 2 scripts | Manual switch, 5 minute safety shutoff, colored porch scenes, override flash, and lock-status stop helper. |
 | Heating | 1 automation | Warns if heating starts while the front door is open. |
 | NFC/template | 1 script, 1 template group | NFC alarm disarm feedback and door entry direction sensor. |
@@ -96,9 +96,9 @@ flowchart TD
 | `Porch: Some One Leaving` | Logs `Someone leaving` if porch motion is on when the door opens, otherwise logs `Someone entering`. |
 | `Porch: Front Door Opened` | If `sensor.porch_motion_illuminance` is below 100, turns on `scene.porch_light_on` and cancels the porch timer. Always increments the door counter and waits 2 seconds for camera timing. |
 | `Porch: Front Door Opened Once For More than 20 seconds` | If the door has stayed open for 20 seconds and the counter is below 2, resets the counter. |
-| `Porch: Front Door Open Indicator` | When someone is home, runs `script.front_door_open_notification`. |
+| `Porch: Front Door Open Indicator` | When someone is home, logs that the door is open. `Light Signals: Show Active Signals` switches the lights. |
 | `Porch: Front Door Closed For More than 20 seconds` | Resets the front-door counter. |
-| `Porch: Front Door Closed` | Logs the close and runs `script.front_door_closed_notification`. |
+| `Porch: Front Door Closed` | Logs the close. |
 | `Porch: Front Door Closed And Start Timer` | Starts the 1 minute porch timer and turns off `scene.stairs_light_off` as a fallback if `light.stairs` is on. |
 
 ### Scripts And Scenes
@@ -106,7 +106,7 @@ flowchart TD
 | Type | Count | Important Examples |
 |------|-------|--------------------|
 | Scenes | 6 | Porch off/on, porch green/red/blue, front-door open notification for `light.stairs_ambient`. |
-| Scripts | 5 | `front_door_open_notification`, `front_door_closed_notification`, `nfc_front_door`, `porch_override_notification`, `stop_lock_status_light`. |
+| Scripts | 3 | `nfc_front_door`, `porch_override_notification`, `stop_lock_status_light`. |
 
 Power-user notes:
 
@@ -125,6 +125,6 @@ Power-user notes:
 | Motion does not turn the light on | Confirm `input_boolean.enable_porch_motion_triggers` is on and `binary_sensor.porch_motion_occupancy` stays on for 2 minutes. |
 | Light turns off too soon | Check whether `timer.porch_light` was started by motion-off or door-close behavior. |
 | Light stays on | Check `Porch: Light On And Door Is Shut`; it only runs when the door is closed and `timer.porch_light` is not active. |
-| Door notification lights do not clear | Run or inspect `script.front_door_closed_notification`; it turns off stairs ambient and kitchen RGB lights. |
+| Door notification lights do not clear | Check `sensor.active_light_signals`, then the trace of `Light Signals: Show Active Signals`. See [light signals](../../integrations/messaging/README.md#light_signalsyaml). |
 | NFC does not disarm | Check `alarm_control_panel.house_alarm` state and the shared `script.set_alarm_to_disarmed_mode`. |
 | Heating warning missing | The Hive climate entity must change `hvac_action` from `idle` to `heating` while climate state is `auto` and `binary_sensor.front_door` is on. |

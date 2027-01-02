@@ -13,7 +13,7 @@ The stairs setup combines upper and lower motion sensors, a main stair light, a 
 | Light level | `sensor.stairs_motion_illuminance` | Dark-condition check for main stair lighting. |
 | Main light | `light.stairs` | Main stairway light. |
 | Lower ambient | `light.stairs_2` | Lower-stairs ambient/accent light. |
-| Landing status | `light.stairs_ambient` | Door/status indication light, also cleaned up by the stairs package. |
+| Landing status | `light.stairs_ambient` | Signal light switched by `Light Signals: Show Active Signals`. Also part of the night light scene. |
 | Blinds | `cover.stairs_blinds` | Stairway blind opened/closed by schedule. |
 | Children's doors | `binary_sensor.leos_bedroom_door_contact`, `binary_sensor.ashlees_bedroom_door_contact`, `binary_sensor.childrens_bedroom_doors` | Child-aware bedtime brightness decisions. |
 | Manual switch | `binary_sensor.stairs_light_input_0_input` | Toggles `light.stairs` at full brightness. |

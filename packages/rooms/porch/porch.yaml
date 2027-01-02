@@ -260,16 +260,14 @@ automation:
         entity_id: group.tracked_people
         state: "home"
     actions:
-      - parallel:
-          - action: script.send_to_home_log
-            data:
-              message: >-
-                front 🚪 door is open and 🧑‍🤝‍🧑 someone is home.
-                Turning on notification 💡 🔆 light.
-              title: "Porch"
-              log_level: "Debug"
-          - action: script.front_door_open_notification
-            data: {}
+      # The light itself is handled by Light Signals: Show Active Signals.
+      - action: script.send_to_home_log
+        data:
+          message: >-
+            front 🚪 door is open and 🧑‍🤝‍🧑 someone is home.
+            Turning on notification 💡 🔆 light.
+          title: "Porch"
+          log_level: "Debug"
     mode: single
   - id: "1615224190495"
     alias: "Porch: Front Door Closed For More than 20 seconds"
@@ -304,14 +302,11 @@ automation:
         to: "off"
     conditions: []
     actions:
-      - parallel:
-          - action: script.send_to_home_log
-            data:
-              message: "Front 🚪 door closed."
-              title: "Porch"
-              log_level: "Debug"
-          - action: script.front_door_closed_notification
-            data: {}
+      - action: script.send_to_home_log
+        data:
+          message: "Front 🚪 door closed."
+          title: "Porch"
+          log_level: "Debug"
     mode: single
   - id: "1606157835544"
     alias: "Porch: Front Door Closed And Start Timer"
@@ -701,18 +696,6 @@ scene:
         entity_only: true
 
 script:
-  front_door_closed_notification:
-    alias: Front Door Closed Notification
-    sequence:
-      - action: light.turn_off
-        data: {}
-        target:
-          entity_id:
-            - light.stairs_ambient
-            - light.kitchen_cooker_rgb
-            - light.kitchen_table_rgb
-    mode: single
-    icon: mdi:door
   nfc_front_door:
     alias: NFC Front Door
     sequence:
@@ -739,17 +722,6 @@ script:
           - action: script.living_room_flash_lounge_lights_red
     mode: single
     icon: mdi:nfc
-  front_door_open_notification:
-    alias: Front Door Open Notification
-    sequence:
-      - action: scene.turn_on
-        target:
-          entity_id:
-            - scene.front_door_open_notification
-            - scene.kitchen_cooker_ambient_light_to_blue
-            - scene.kitchen_table_ambient_light_to_blue
-    mode: single
-    icon: mdi:door-open
   porch_override_notification:
     alias: Porch Override Notification
     sequence:

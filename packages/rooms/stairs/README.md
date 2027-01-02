@@ -23,7 +23,7 @@ For non-technical users, the important behavior is:
 | Magic Mirror | Motion in the living room or lower stairs turns the Magic Mirror on. Late-night no motion or 23:30 shutdown can turn it off. Weekday no-motion during work hours also turns it off. |
 | Blinds | Stair blinds open at 08:00 and close 1 hour after sunset when blind automation is enabled. |
 | Security camera | Person detection on the stairs while the alarm is armed away takes a snapshot and posts it to the home log. |
-| Front-door indicator cleanup | If `light.stairs_ambient` stays on while the front door is closed, it is turned off after 3 or 5 minutes. |
+| Landing light cleanup | If `light.stairs_ambient` stays on while the front door is closed and no signal uses it, it is turned off after 3 or 5 minutes. This mainly clears the night light. |
 
 ## How The Stairs Decide What To Do
 
@@ -138,7 +138,7 @@ Power-user note: the YAML defines two identical lower-stairs off triggers. The e
 | `Stairs: Close Blinds After Startup` | Runs `Stairs: Close Blinds At Night` if Home Assistant starts within 10 minutes after its time and it has not already run. |
 | `Stairs: Open Blinds In The Morning` | Opens `cover.stairs_blinds` at 08:00 if currently closed and blind automations are enabled. |
 | `Stairs: Person Detected` | When the alarm is `armed_away`, snapshots `camera.stairs_high_resolution_channel` and posts the file path from `input_text.latest_frigate_upstairs_person_file_path`. |
-| `Stairs: Front Door Status On For Long Time` | Turns off `light.stairs_ambient` after it has been on for 3 or 5 minutes while `binary_sensor.front_door` is closed. |
+| `Stairs: Front Door Status On For Long Time` | Turns off `light.stairs_ambient` after it has been on for 3 or 5 minutes while `binary_sensor.front_door` is closed and `sensor.active_light_signals` is `none` or `grid_power`. |
 
 ## Scenes
 

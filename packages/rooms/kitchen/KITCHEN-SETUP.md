@@ -19,7 +19,7 @@ The kitchen setup is centered on two lighting zones, accent/RGB feedback lights,
 | Water softener | `sensor.water_softener_salt_level_average`, `input_number.low_water_softener_salt_level`, `input_number.no_water_softener_salt_level` | Salt warning and critical alerts. |
 | Safety | `binary_sensor.kitchen_smoke_alarm_smoke`, `script.check_smoke_alarms`, `timer.check_smoke_alarms` | Immediate [smoke alerts](../../smoke_alarms_README.md) and one-minute reminders. |
 | Smoke snapshots | `camera.kitchen_high_resolution_channel`, `script.analyse_smoke_alarm_image` | Background home-log attachment and image assessment. Alerts work without the camera. |
-| Energy | `sensor.grid_power`, `sensor.growatt_sph_battery_state_of_charge`, `sensor.growatt_sph_inverter_mode`, `sensor.growatt_battery_discharge_power`, `input_number.growatt_battery_discharge_stop_soc` | Determines whether to show grid-use RGB feedback. |
+| Energy | `sensor.grid_power`, `sensor.growatt_sph_battery_state_of_charge`, `sensor.growatt_sph_inverter_mode`, `input_number.growatt_battery_discharge_stop_soc` | Determines whether to show grid-use RGB feedback. |
 | Cooking probe | `sensor.kitchen_meat_probe_cook_state`, `sensor.meater_probe_target`, `sensor.meater_probe_internal`, `sensor.kitchen_meat_probe_cooking` | MEATER cooking logs. |
 
 ## Lighting Setup
@@ -85,4 +85,4 @@ Important lighting entities:
 | Fridge/freezer alert repeats | A door contact may be stuck `on`, or the EcoFlow kitchen plug may be unavailable. |
 | Oven preheat alert fires at the wrong time | Re-check the oven power curve and adjust the YAML threshold separately; this document does not change YAML. |
 | Dishwasher completion delayed | Current reset waits for `binary_sensor.dishwasher_powered_on` to stay off for 31 minutes. |
-| RGB grid indicator appears unexpectedly | Check grid import, battery state of charge, battery discharge power, and inverter mode conditions together. |
+| RGB grid indicator appears unexpectedly | Check `sensor.active_light_signals` and `binary_sensor.grid_power_in_use`, then grid import, battery state of charge, and inverter mode. |

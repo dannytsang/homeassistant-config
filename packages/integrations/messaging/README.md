@@ -8,13 +8,13 @@ This documentation covers every YAML file in this folder:
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `notifications.yaml` | Main notification orchestration | 10 scripts |
+| `notifications.yaml` | Main notification orchestration | 9 scripts |
 | `home_assistant_mobile.yaml` | Home Assistant mobile app delivery | 4 scripts |
 | `discord.yaml` | Discord delivery | 3 scripts |
 | `telegram.yaml` | Telegram inbound events and Telegram delivery | 3 automations, 2 scripts |
 | `callmebot.yaml` | WhatsApp delivery through CallMeBot | 2 REST notify services, 1 script |
 | `message_callback.yaml` | Mobile action-button callback routing | 1 automation |
-| `light_signals.yaml` | Ranked list of what the RGB signal lights should show | 2 template sensors |
+| `light_signals.yaml` | Ranks the RGB light signals and shows them | 1 automation, 2 template sensors |
 
 ## Quick Summary
 
@@ -103,7 +103,6 @@ This is the primary API used by other packages.
 | `script.send_actionable_notification_with_3_buttons` | Sends a three-button notification to preferred mobile and Telegram recipients. |
 | `script.post_to_hass_agent` | Sends a desktop notification to a supplied HASS Agent notify service. |
 | `script.announce_delayed_notifications` | Reads pending todo notifications, sends Danny a delayed announcement, and optionally completes the todo items. |
-| `script.notification_persistent_indicator_manager` | Handles persistent notification indicators. Currently only adds `FRONT_DOOR_OPEN` by calling `script.front_door_open_notification`. |
 
 Power-user note: `send_direct_notification` logs to the home log only when its quiet-time gate passes. `send_direct_notification_with_url` logs before its quiet-time/direct-notification gate.
 
@@ -195,12 +194,25 @@ This file contains one automation, `Mobile Notification Action Router`, that lis
 
 ### `light_signals.yaml`
 
-Works out what the RGB signal lights should show. The sensors only report for now; the lights are still switched by the front door and kitchen automations.
+Works out what the RGB signal lights should show, and shows it. `Light Signals: Show Active Signals` is the only automation that switches `light.kitchen_cooker_rgb` and `light.kitchen_table_rgb`, and the only one that puts signals on `light.stairs_ambient`.
 
 | Entity | Summary |
 |--------|---------|
 | `sensor.active_light_signals` | Comma-separated list of the signals that are true now, most important first, or `none`. The order is `fire`, `carbon_monoxide`, `intruder`, `water_leak`, `front_door_open`, `grid_power`. |
 | `binary_sensor.grid_power_in_use` | On when the house has drawn more than 100 W from the grid for a minute while the battery has charge to give and the inverter isn't in `Battery first` mode. Turns off after a minute without this. |
+
+| Signal | Look | Lights |
+|--------|------|--------|
+| `fire` | Flashing red | Stairs, kitchen and main bedroom |
+| `carbon_monoxide` | Flashing yellow | Stairs, kitchen and main bedroom |
+| `intruder` | Flashing purple. When dark and someone is home, the stairs and kitchen alternate purple and white while the bedroom stays dim purple. When dark and nobody is home, all flash at 10%. | Stairs, kitchen and main bedroom |
+| `water_leak` | Flashing cyan | Stairs, kitchen and main bedroom |
+| `front_door_open` | Steady blue | Stairs and kitchen |
+| `grid_power` | Steady pink | Kitchen |
+
+Emergencies take turns when several are active, and hide the front door and grid power signals. The bedroom lights are saved first and restored afterwards, or set to warm white if a restart lost the saved state.
+
+To test fire safely, set `binary_sensor.smoke_alarms` to `on` in Developer Tools. Do not fake a single detector: that alerts everyone and turns the heating off.
 
 ## Everyday Behavior
 
@@ -303,6 +315,7 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 | `1653739708850` | Telegram: Message Received | `telegram.yaml` |
 | `1653739708851` | Telegram: Callback Received | `telegram.yaml` |
 | `1625924056779` | Mobile Notification Action Router | `message_callback.yaml` |
+| `1798836300000` | Light Signals: Show Active Signals | `light_signals.yaml` |
 
 ### Scripts
 
@@ -317,7 +330,6 @@ The callback router only handles Home Assistant mobile app action events. Telegr
 | `script.send_actionable_notification_with_3_buttons` | `notifications.yaml` |
 | `script.post_to_hass_agent` | `notifications.yaml` |
 | `script.announce_delayed_notifications` | `notifications.yaml` |
-| `script.notification_persistent_indicator_manager` | `notifications.yaml` |
 | `script.post_home_assistant_direct_notification` | `home_assistant_mobile.yaml` |
 | `script.post_to_home_assistant_with_url_attachment` | `home_assistant_mobile.yaml` |
 | `script.post_actionable_notification_to_home_assistant_with_2_buttons` | `home_assistant_mobile.yaml` |
