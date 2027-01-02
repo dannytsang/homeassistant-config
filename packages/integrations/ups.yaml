@@ -12,6 +12,7 @@ automation:
           - sensor.server_ups_status_data
           - sensor.threedprinterups_status_data
           - sensor.familycomputerups_status_data
+          - sensor.kitchen_ups_status_data
         to: "unavailable"
     conditions: []
     actions:
@@ -22,6 +23,7 @@ automation:
             sensor.server_ups_status_data: Server
             sensor.threedprinterups_status_data: 3D Printer
             sensor.familycomputerups_status_data: Family Computer
+            sensor.kitchen_ups_status_data: Kitchen
       - action: script.send_to_home_log
         data:
           message: "🔋 UPS status is {{ trigger.to_state.state }}."
@@ -36,9 +38,8 @@ automation:
         entity_id: sensor.lounge_ups_battery_runtime
         below: 301
     condition:
-      - condition: state
-        entity_id: sensor.lounge_ups_status_data
-        state: OB DISCHRG
+      - condition: template
+        value_template: "{{ 'OB' in states('sensor.lounge_ups_status_data').split() }}"
     actions:
       - action: script.send_direct_notification
         data:
@@ -57,9 +58,8 @@ automation:
         entity_id: sensor.server_ups_battery_runtime
         below: 301
     condition:
-      - condition: state
-        entity_id: sensor.server_ups_status_data
-        state: OB DISCHRG
+      - condition: template
+        value_template: "{{ 'OB' in states('sensor.server_ups_status_data').split() }}"
     actions:
       - action: script.send_direct_notification
         data:
@@ -78,9 +78,8 @@ automation:
         entity_id: sensor.computer_ups_battery_runtime
         below: 301
     condition:
-      - condition: state
-        entity_id: sensor.computer_ups_status_data
-        state: OB DISCHRG
+      - condition: template
+        value_template: "{{ 'OB' in states('sensor.computer_ups_status_data').split() }}"
     actions:
       - action: script.send_direct_notification
         data:
@@ -151,6 +150,83 @@ automation:
           suppress_if_quiet: false
     mode: queued
     max: 10
+
+  - id: "1798855200000"
+    alias: "UPS: Status Alert"
+    description: >-
+      Notify Danny when a NUT UPS goes on battery, is ordered to shut down, reports
+      its output off, is overloaded, is in bypass or needs a new battery.
+    triggers:
+      - trigger: state
+        id: changed
+        entity_id:
+          - sensor.lounge_ups_status_data
+          - sensor.kitchen_ups_status_data
+          - sensor.server_ups_status_data
+          - sensor.computer_ups_status_data
+          - sensor.threedprinterups_status_data
+          - sensor.familycomputerups_status_data
+        not_to:
+          - unknown
+          - unavailable
+      - trigger: homeassistant
+        id: start
+        event: start
+    conditions: []
+    actions:
+      - if:
+          - condition: trigger
+            id: start
+        then:
+          - alias: Give the NUT servers time to report
+            delay: "00:02:00"
+      - variables:
+          ups_names:
+            sensor.lounge_ups_status_data: Living Room
+            sensor.kitchen_ups_status_data: Kitchen
+            sensor.server_ups_status_data: Server
+            sensor.computer_ups_status_data: Computer
+            sensor.threedprinterups_status_data: 3D Printer
+            sensor.familycomputerups_status_data: Family Computer
+          flag_names:
+            OB: On battery
+            FSD: Forced shutdown ordered
+            "OFF": Output off
+            OVER: Overloaded
+            BYPASS: In bypass, not protected
+            RB: Replace battery
+          new_problems: >-
+            {% set changed = trigger is defined and trigger.id | default('') == 'changed' %}
+            {% set ids = [trigger.entity_id] if changed else ups_names.keys() | list %}
+            {% set report = namespace(lines=[]) %}
+            {% for id in ids %}
+              {% set status = trigger.to_state.state if changed else states(id) %}
+              {% set before = trigger.from_state.state if changed and trigger.from_state else '' %}
+              {% set flags = status.split() %}
+              {% set found = namespace(names=[]) %}
+              {% for flag, name in flag_names.items() %}
+                {# RB with ALARM is already sent by "UPS: Alarm Active" #}
+                {% if flag in flags and flag not in before.split() and not (flag == 'RB' and 'ALARM' in flags) %}
+                  {% set found.names = found.names + [name] %}
+                {% endif %}
+              {% endfor %}
+              {% if found.names %}
+                {% set report.lines = report.lines + [ups_names[id] ~ ' UPS: ' ~ found.names | join(', ') ~ ' (' ~ status ~ ')'] %}
+              {% endif %}
+            {% endfor %}
+            {{ report.lines | join('\n') }}
+      - condition: template
+        value_template: "{{ new_problems | trim != '' }}"
+      - action: script.send_direct_notification
+        data:
+          message: "{{ new_problems }}"
+          title: "⚠️ 🔋 UPS status"
+          people:
+            entity_id:
+              - person.danny
+          suppress_if_quiet: false
+    mode: queued
+    max: 20
 
 template:
   - sensor:

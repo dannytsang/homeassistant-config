@@ -91,7 +91,7 @@ Each package's README is its implementation guide. The source YAML is linked bes
 | **[ESPHome](esphome.yaml)** | 2 automations | [README](esphome_README.md) |
 | **[SFTPGo](sftpgo.yaml)** | 1 shell command | [README](sftpgo_README.md) |
 | **[Supervisor](supervisor.yaml)** | 12 automations, 1 script | [README](supervisor_README.md) |
-| **[UPS](ups.yaml)** | 5 automations, 1 template block | [README](ups_README.md) |
+| **[UPS](ups.yaml)** | 6 automations, 1 template block | [README](ups_README.md) |
 | **[Zigbee](zigbee.yaml)** | 1 automation | [README](zigbee_README.md) |
 
 ## Calendar, CI/CD & Automation

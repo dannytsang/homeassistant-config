@@ -2,7 +2,7 @@
 
 # UPS Monitoring
 
-This package logs unavailable UPS sensors, reports UPS alarms, warns when battery runtime reaches five minutes or less while discharging, and estimates UPS power in watts.
+This package logs unavailable UPS sensors, reports UPS alarms and status problems, warns when battery runtime reaches five minutes or less while discharging, and estimates UPS power in watts.
 
 Home Assistant reference: <https://www.home-assistant.io/integrations/nut/>
 
@@ -10,39 +10,42 @@ Home Assistant reference: <https://www.home-assistant.io/integrations/nut/>
 
 | Area | What Happens |
 |------|--------------|
-| Availability | One automation logs when any of five UPS status sensors becomes `unavailable`. |
+| Availability | One automation logs when any of six UPS status sensors becomes `unavailable`. |
 | Low runtime alerts | Three automations notify Danny and Terina when selected UPS runtime sensors fall below 301 seconds while on battery. |
 | Alarm alerts | One automation notifies Danny when any of the six NUT UPS alarm sensors reports an alarm. |
+| Status alerts | One automation notifies Danny of on battery, forced shutdown, output off, overload, bypass and replace battery. |
 | Power sensors | Six template sensors estimate UPS output power in watts. |
-| Notifications | The alarm automation and the three low-runtime automations send direct notifications. |
+| Notifications | The alarm and status automations and the three low-runtime automations send direct notifications. |
 
 ## Package Contents
 
 | File | Purpose | Contents |
 |------|---------|----------|
-| `ups.yaml` | UPS alerting and calculated power sensors | 5 automations, 6 template sensors |
+| `ups.yaml` | UPS alerting and calculated power sensors | 6 automations, 6 template sensors |
 
 ## Enable runtime warnings
 
 In **Settings → Devices & services → Entities**, filter by **Disabled** and search for `ups_battery_runtime`. Select the three NUT sensors listed in the table below and choose **Enable selected**. Check that each reports seconds.
 
-Only a runtime reading crossing below 301 seconds triggers a warning. The corresponding raw status must be `OB DISCHRG` at that point. Power loss, charging and recovery alone do not trigger notifications.
+Only a runtime reading crossing below 301 seconds triggers a warning. The corresponding raw status must include `OB` at that point. Power loss, charging and recovery alone do not trigger notifications.
 
 ## Automations
 
 | Automation | ID | Trigger | Condition | Result |
 |------------|----|---------|-----------|--------|
 | `UPS: Status Change` | `1591963855737` | Any monitored status entity changes to `unavailable` | None | Writes the UPS name and triggering state to the home log at normal level. |
+| `UPS: Status Alert` | `1798855200000` | A status sensor changes, or Home Assistant starts | The status gains `OB`, `FSD`, `OFF`, `OVER`, `BYPASS`, or `RB` without `ALARM` | Direct notification to Danny, including during quiet hours. |
 | `UPS: Alarm Active` | `1798850400000` | An alarm sensor changes to an alarm, or Home Assistant starts (checked after 2 minutes) | An alarm is active | Direct notification to Danny, including during quiet hours. Run it manually to report all active alarms. |
-| `Living Room: UPS Below 5 Minutes Run time` | `1590564595890` | `sensor.lounge_ups_battery_runtime` below `301` | `sensor.lounge_ups_status_data` is `OB DISCHRG` | Direct notification to Danny and Terina. |
-| `Office: Server UPS On Battery With Less Than 5 Minutes` | `1591705795121` | `sensor.server_ups_battery_runtime` below `301` | `sensor.server_ups_status_data` is `OB DISCHRG` | Direct notification to Danny and Terina. |
-| `Office: Computer UPS On Battery With Less Than 5 Minutes` | `1613246359438` | `sensor.computer_ups_battery_runtime` below `301` | `sensor.computer_ups_status_data` is `OB DISCHRG` | Direct notification to Danny and Terina. |
+| `Living Room: UPS Below 5 Minutes Run time` | `1590564595890` | `sensor.lounge_ups_battery_runtime` below `301` | `sensor.lounge_ups_status_data` includes `OB` | Direct notification to Danny and Terina. |
+| `Office: Server UPS On Battery With Less Than 5 Minutes` | `1591705795121` | `sensor.server_ups_battery_runtime` below `301` | `sensor.server_ups_status_data` includes `OB` | Direct notification to Danny and Terina. |
+| `Office: Computer UPS On Battery With Less Than 5 Minutes` | `1613246359438` | `sensor.computer_ups_battery_runtime` below `301` | `sensor.computer_ups_status_data` includes `OB` | Direct notification to Danny and Terina. |
 
 ## Monitored Status Entities
 
 | UPS | Status Entity |
 |-----|---------------|
 | Living Room | `sensor.lounge_ups_status_data` |
+| Kitchen | `sensor.kitchen_ups_status_data` |
 | Computer | `sensor.computer_ups_status_data` |
 | Server | `sensor.server_ups_status_data` |
 | 3D Printer | `sensor.threedprinterups_status_data` |
